@@ -38,6 +38,41 @@ const IS_MOBILE = (() => {
   }
 })();
 if (IS_MOBILE) document.body.classList.add('is-mobile');
+
+const graphicsStorageKey = 'lalamove_graphics_preset';
+const isGraphicsPreset = (value) => value === 'quality' || value === 'performance';
+const graphicsPreset = (() => {
+  const requested = new URLSearchParams(location.search).get('graphics');
+  if (isGraphicsPreset(requested)) return requested;
+  try {
+    const saved = localStorage.getItem(graphicsStorageKey);
+    if (isGraphicsPreset(saved)) return saved;
+  } catch { /* The device default works when storage is unavailable. */ }
+  return IS_MOBILE ? 'performance' : 'quality';
+})();
+const IS_PERFORMANCE = graphicsPreset === 'performance';
+const USE_COMPACT_GRAPHICS = IS_MOBILE || IS_PERFORMANCE;
+document.documentElement.dataset.graphicsPreset = graphicsPreset;
+
+function applyGraphicsPreset(preset) {
+  if (!isGraphicsPreset(preset) || preset === graphicsPreset) return;
+  const next = new URL(location.href);
+  try {
+    localStorage.setItem(graphicsStorageKey, preset);
+    if (next.searchParams.has('graphics')) next.searchParams.delete('graphics');
+  } catch {
+    next.searchParams.set('graphics', preset);
+  }
+  if (next.href === location.href) location.reload();
+  else location.replace(next.href);
+}
+
+const graphicsSettings = document.getElementById('graphics-preset');
+if (graphicsSettings) {
+  graphicsSettings.querySelector(`input[value="${graphicsPreset}"]`).checked = true;
+  graphicsSettings.addEventListener('change', (event) => applyGraphicsPreset(event.target.value));
+  graphicsSettings.hidden = false;
+}
 import { buildHotWheelsTrack, TRACK_HALF_W } from './track.js';
 import { buildDeliveryTrack, DELIVERY_MINIMAP_ROOMS } from './track_delivery.js';
 import { buildAirportTrack, AKAGI_MINIMAP_ROOMS, AKAGI_CHECKPOINT_U, AKAGI_TABLE } from './track_akagi_airport.js';
@@ -183,34 +218,46 @@ function showGraphicsStatus(message) {
 }
 document.getElementById('btn-reload-game').addEventListener('click', () => location.reload());
 
-let mobilePixelRatio = 1;
-if (IS_MOBILE) {
+const choosePerformance = document.getElementById('btn-use-performance');
+if (choosePerformance) {
+  choosePerformance.hidden = IS_PERFORMANCE;
+  choosePerformance.addEventListener('click', () => applyGraphicsPreset('performance'));
+}
+const recoveryStorageKey = `lalamove_graphics_recovery_${graphicsPreset}`;
+const pixelRatios = IS_PERFORMANCE ? [1, 0.85, 0.7] : [1.25, 1.1, 1, 0.85, 0.7];
+const pixelBudget = IS_MOBILE ? (IS_PERFORMANCE ? 500_000 : 740_000) : 1_100_000;
+const lowResolutionLevel = pixelRatios.length - 1;
+let resolutionLevel = 0;
+if (USE_COMPACT_GRAPHICS) {
   try {
-    if (sessionStorage.getItem('lalamove_graphics_recovery') === '1') mobilePixelRatio = 0.7;
+    if (sessionStorage.getItem(recoveryStorageKey) === '1' ||
+        (IS_MOBILE && IS_PERFORMANCE && sessionStorage.getItem('lalamove_graphics_recovery') === '1')) {
+      resolutionLevel = lowResolutionLevel;
+    }
   } catch { /* Storage can be unavailable in private browser sessions. */ }
 }
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: !IS_MOBILE,
-    powerPreference: IS_MOBILE ? 'default' : 'high-performance',
+    antialias: !USE_COMPACT_GRAPHICS,
+    powerPreference: USE_COMPACT_GRAPHICS ? 'default' : 'high-performance',
   });
 } catch (error) {
   showGraphicsStatus('3D graphics could not start. Reload the game to try again.');
   throw error;
 }
 const airportLight = AIRPORT_ROOM_PROFILES.air_s1;
-function resizeMobileBuffer(width, height) {
+function resizeCompactBuffer(width, height) {
   const pixelRatio = Math.min(
-    window.devicePixelRatio || 1, mobilePixelRatio, Math.sqrt(500_000 / (width * height))
+    window.devicePixelRatio || 1, pixelRatios[resolutionLevel], Math.sqrt(pixelBudget / (width * height))
   );
   if (renderer.getPixelRatio() !== pixelRatio || canvas.width !== Math.floor(width * pixelRatio)
       || canvas.height !== Math.floor(height * pixelRatio)) {
     renderer.setDrawingBufferSize(width, height, pixelRatio);
   }
 }
-if (IS_MOBILE) resizeMobileBuffer(window.innerWidth, window.innerHeight);
+if (USE_COMPACT_GRAPHICS) resizeCompactBuffer(window.innerWidth, window.innerHeight);
 else {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -221,11 +268,11 @@ renderer.toneMappingExposure = IS_AIRPORT
   : (IS_OUTDOOR ? (IS_MOBILE ? 0.90 : 0.87) : (IS_MOBILE ? 0.96 : 0.90));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = IS_AIRPORT || IS_MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-renderer.shadowMap.autoUpdate = !IS_MOBILE;
+renderer.shadowMap.type = IS_AIRPORT || USE_COMPACT_GRAPHICS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = !USE_COMPACT_GRAPHICS;
 renderer.shadowMap.needsUpdate = true;
 
-const maxAniso = Math.min(IS_MOBILE ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+const maxAniso = Math.min(IS_PERFORMANCE ? 4 : (IS_MOBILE ? 6 : 8), renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(IS_AIRPORT ? '#3c264a' : (IS_OUTDOOR ? '#2b82dc' : '#d2dae2'));
@@ -252,10 +299,11 @@ const sunLight = new THREE.DirectionalLight(
 sunLight.position.copy(sunOffset);
 sunLight.castShadow = true;
 if (IS_AIRPORT) {
-  sunLight.shadow.radius = IS_MOBILE ? 1.7 : 2.8;
+  sunLight.shadow.radius = IS_PERFORMANCE ? 1.7 : 2.8;
   sunLight.shadow.intensity = 0.76;
 }
-const shadowMapRes = IS_MOBILE ? 512 : 2048;
+const shadowMapRes = IS_PERFORMANCE ? 512 : (IS_MOBILE ? 1024 : 2048);
+const shadowUpdateInterval = IS_PERFORMANCE ? 1 / 15 : 1 / 20;
 sunLight.shadow.mapSize.set(shadowMapRes, shadowMapRes);
 sunLight.shadow.camera.near = 4 * worldScale;
 sunLight.shadow.camera.far = (IS_AIRPORT ? 255 : (IS_OUTDOOR ? 148 : 96)) * worldScale;
@@ -280,11 +328,10 @@ const fillLight = new THREE.DirectionalLight(IS_AIRPORT ? '#bfcee2' : (IS_OUTDOO
 fillLight.position.set(28, 16, 26);
 scene.add(fillLight);
 
-// Phones render directly to keep one framebuffer and avoid post-processing passes.
+// Phones and Performance mode render directly to avoid post-processing buffers.
 let composer = null;
-let bloomPass = null;
 let cinemaPass = { uniforms: { uChromatic: { value: 0.0004 }, uVignette: { value: IS_OUTDOOR ? 0.14 : 0.20 }, uBokehStrength: { value: IS_OUTDOOR ? 0.0 : 1.05 }, uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) } } };
-if (!IS_MOBILE) {
+if (!USE_COMPACT_GRAPHICS) {
   const rtWidth = Math.max(1, Math.floor(window.innerWidth * renderer.getPixelRatio()));
   const rtHeight = Math.max(1, Math.floor(window.innerHeight * renderer.getPixelRatio()));
   const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
@@ -292,8 +339,9 @@ if (!IS_MOBILE) {
     samples: renderer.capabilities.isWebGL2 ? 2 : 0,
   });
   composer = new EffectComposer(renderer, renderTarget);
+  composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(
+  const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
     IS_AIRPORT ? 0.075 : (IS_OUTDOOR ? 0.14 : 0.20),
     IS_AIRPORT ? 0.52 : 0.38,
@@ -341,7 +389,7 @@ if (IS_AIRPORT) {
     courseMetres.toLocaleString() + ' m)';
 }
 const world = IS_AIRPORT
-  ? buildAirportWorld(scene, track, maxAniso, IS_MOBILE)
+  ? buildAirportWorld(scene, track, maxAniso, USE_COMPACT_GRAPHICS)
   : (IS_DELIVERY
     ? buildDeliveryWorld(scene, track, maxAniso, IS_MOBILE)
     : buildFiveRoomApartment(scene, maxAniso, track, IS_MOBILE));
@@ -369,9 +417,9 @@ canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
   graphicsLost = true;
   graphicsLossCount++;
-  if (IS_MOBILE) {
-    mobilePixelRatio = 0.7;
-    try { sessionStorage.setItem('lalamove_graphics_recovery', '1'); } catch { /* Optional. */ }
+  if (USE_COMPACT_GRAPHICS) {
+    resolutionLevel = lowResolutionLevel;
+    try { sessionStorage.setItem(recoveryStorageKey, '1'); } catch { /* Optional. */ }
   }
   if (gameReady) {
     clearAllInputs();
@@ -403,7 +451,10 @@ const [van, spectators, , , pavement] = await Promise.all([
   IS_OUTDOOR ? Promise.resolve({ colliders: [], update() {} }) : spawnTracksideToySpectators(scene, track),
   world.readyPromise || Promise.resolve(),
   environmentReady,
-  IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso, IS_MOBILE) : 'original',
+  IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso, {
+    compactSurroundings: USE_COMPACT_GRAPHICS,
+    compactRoad: IS_PERFORMANCE,
+  }) : 'original',
 ]);
 const allColliders = [
   ...(world.colliders || []),
@@ -1764,7 +1815,7 @@ function stepSimulation(rawDt) {
   van.setLightingState(IS_AIRPORT ? 0.0 : (proj.zone.room === 'bedroom' ? 0.35 : 0.15), isBraking);
 
   // Update the light and its shadow together so the cached map remains aligned.
-  if (!IS_MOBILE || simTime >= nextShadowUpdate) {
+  if (!USE_COMPACT_GRAPHICS || simTime >= nextShadowUpdate) {
     const leadDist = IS_OUTDOOR ? 14.0 : 0.0;
     const texelWorld = (shadowRange * 2) / shadowMapRes;
     const shX = Math.round((car.x + nFwdX * leadDist) / texelWorld) * texelWorld;
@@ -1772,8 +1823,8 @@ function stepSimulation(rawDt) {
     sunLight.position.set(shX + sunOffset.x, car.y + sunOffset.y, shZ + sunOffset.z);
     sunLight.target.position.set(shX, car.y, shZ);
     sunLight.target.updateMatrixWorld();
-    if (IS_MOBILE) {
-      nextShadowUpdate = simTime + 1 / 15;
+    if (USE_COMPACT_GRAPHICS) {
+      nextShadowUpdate = simTime + shadowUpdateInterval;
       renderer.shadowMap.needsUpdate = true;
     }
   }
@@ -1941,10 +1992,9 @@ window.addEventListener('resize', () => { resizePending = true; });
 function resizeGame() {
   const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  if (IS_MOBILE) resizeMobileBuffer(w, h);
+  if (USE_COMPACT_GRAPHICS) resizeCompactBuffer(w, h);
   else renderer.setSize(w, h);
   composer?.setSize(w, h);
-  bloomPass?.setSize(w, h);
   cinemaPass.uniforms.uResolution.value.set(w, h);
   resizePending = false;
 }
@@ -1959,13 +2009,13 @@ function animate(now) {
   lastTime = now;
   if (rafPaused || graphicsLost || document.hidden) return;
 
-  if (IS_MOBILE) {
-    if (racePhase === 'racing' && mobilePixelRatio > 0.7) {
+  if (USE_COMPACT_GRAPHICS) {
+    if (racePhase === 'racing' && resolutionLevel < lowResolutionLevel) {
       frameWindowSeconds += elapsed;
       frameWindowCount++;
       if (frameWindowSeconds >= 1.8) {
         if (frameWindowSeconds / frameWindowCount > 1 / 35) {
-          mobilePixelRatio = mobilePixelRatio === 1 ? 0.85 : 0.7;
+          resolutionLevel++;
           resizePending = true;
         }
         frameWindowSeconds = 0;
@@ -2059,7 +2109,7 @@ window.__TOY_EXPRESS__ = {
   getState() {
     return {
       trackId: TRACK_ID, pavement, worldScale, courseMetres,
-      isMobile: IS_MOBILE, usesComposer: Boolean(composer),
+      isMobile: IS_MOBILE, graphicsPreset, usesComposer: Boolean(composer),
       isPlaying, x: car.x, y: car.y, z: car.z, yaw: car.yaw, raceTime: car.raceTime,
       speed: Math.hypot(car.vx, car.vz), trackIdx: car.trackIdx, totalSamples: track.N,
       room: car.proj.zone.room, sector: car.proj.zone.sector, landmark: car.proj.zone.landmark,

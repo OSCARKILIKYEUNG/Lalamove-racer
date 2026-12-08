@@ -115,6 +115,21 @@
       filter: drop-shadow(0 3px 0 rgba(60,16,0,0.65)) drop-shadow(0 0 22px rgba(255,98,24,0.75));
     }
     .title-footer { gap: 12px; width: min(900px, 100%); }
+    .graphics-preset {
+      border: 1px solid rgba(255,255,255,0.29); border-radius: 12px;
+      background: rgba(20,24,30,0.82); padding: 3px; color: #fff;
+    }
+    .graphics-preset legend { margin-inline: auto; padding: 0 5px; font-size: 11px; font-weight: 700; }
+    .graphics-options { display: flex; gap: 3px; }
+    .graphics-choice { position: relative; cursor: pointer; }
+    .graphics-choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    .graphics-choice span {
+      display: grid; place-items: center; min-height: 36px; padding: 0 12px;
+      border-radius: 8px; color: rgba(255,255,255,0.86); font-size: 12px; font-weight: 750;
+    }
+    .graphics-choice input:checked + span { background: #febe8a; color: #26170e; }
+    .graphics-choice input:focus-visible + span { outline: 2px solid #fff; outline-offset: -2px; }
+    body.is-mobile .graphics-choice span { min-height: 42px; }
     .btn-arcade {
       position: relative; cursor: pointer; outline: none; border: 2px solid transparent;
       transform: skewX(-14deg); border-radius: 6px;
@@ -473,7 +488,7 @@
     body.is-mobile #boost-line { font-size: 10px; }
     body.is-mobile #challenge-card { top: calc(98px + env(safe-area-inset-top)); }
     body.is-mobile #toast-banner { top: auto; bottom: calc(130px + env(safe-area-inset-bottom)); font-size: 12px; padding: 7px 14px; max-width: 70vw; text-align: center; }
-    body.is-mobile #title-overlay { padding: 18px 14px 16px; }
+    body.is-mobile #title-overlay { padding: calc(18px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom)); }
     body.is-mobile .title-hero { padding: 12px 18px 14px; }
     body.is-mobile .title-sub { display: none; }
     @media (orientation: portrait), (max-width: 520px) {
@@ -486,6 +501,12 @@
     }
     @media (orientation: portrait) {
       body.is-mobile #rotate-hint { display: block; }
+    }
+    @media (orientation: landscape) and (max-height: 480px) {
+      body.is-mobile .title-hero { padding-block: 0; }
+      body.is-mobile .title-main :is(.t-white, .t-orange) { font-size: clamp(25px, 9vh, 43px); }
+      body.is-mobile .title-footer { flex-flow: row wrap; justify-content: center; gap: 8px 16px; }
+      body.is-mobile #challenge-banner { flex-basis: 100%; }
     }
     @media (max-width: 350px) {
       body.is-mobile .t-steer, body.is-mobile #t-gas, body.is-mobile #t-brake { width: 60px; height: 60px; }
@@ -503,7 +524,10 @@
   <div class="modal" id="graphics-recovery" hidden>
     <div class="modal-card">
       <p id="graphics-status" role="status"></p>
-      <button class="btn-line" id="btn-reload-game" type="button">Reload game</button>
+      <div class="modal-actions">
+        <button class="btn-line" id="btn-reload-game" type="button">Reload game</button>
+        <button class="btn-line" id="btn-use-performance" type="button" hidden>Use Performance</button>
+      </div>
     </div>
   </div>
 
@@ -520,6 +544,13 @@
       </div>
       <button id="btn-start" type="button" class="btn-arcade btn-start-race" disabled><span class="skew-fix"><span class="lbl">LOADING...</span></span></button>
       <button id="btn-board" class="btn-arcade btn-board" type="button"><span class="skew-fix">LEADERBOARD</span></button>
+      <fieldset class="graphics-preset" id="graphics-preset" hidden>
+        <legend>Graphics</legend>
+        <div class="graphics-options">
+          <label class="graphics-choice"><input type="radio" name="graphics" id="graphics-quality" value="quality"><span>Quality</span></label>
+          <label class="graphics-choice"><input type="radio" name="graphics" id="graphics-performance" value="performance"><span>Performance</span></label>
+        </div>
+      </fieldset>
     </div>
   </div>
 
