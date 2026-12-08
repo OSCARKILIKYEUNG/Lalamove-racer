@@ -24,6 +24,7 @@
 | `lalamove_kei_van.glb`、`open/tevy-kei-van.glb` | [Tevy Kei Van](https://tevy.dev/models/kei-van)，CC0 | Kei Van 試用素材。以 Tevy 車殼與四輪為基礎，重新配橙色車身及 Lalamove 車貼。原版 Meshopt 已解開，KTX2 貼圖已轉為內嵌 PNG。 |
 | `lalamove_ref_hiace.glb` | 用戶提供的 `ref/2005-toyota-hiace.zip` 中的 `source/Hiace.glb`。檔案未附作者和授權資料。 | 以提供的車身和車輪改編，接上轉向、車輪旋轉和煞車燈。車貼參照 [Lalamove 香港全車貼](https://www.lalamove.com/zh-hk/drivernews_fullwraping) 和 [款式對照](https://www.lalamove.com/zh-hk/2024sticker_update)。 |
 | `open/innerscene-panel-van-medium.glb` | [Innerscene Panel Van Medium](https://www.innerscene.com/tools/library/3d-parts/panel-van-medium-34ef7cf5)，CC0 | 備用 Van 素材，使用原始 GLB。 |
+| `textures/airport/billboards/` | [Lalamove 香港優惠碼](https://www.lalamove.com/zh-hk/lalamove-promo-code)、[Lalamove 香港獎賞計劃](https://www.lalamove.com/en-hk/lalamove-rewards) | 路側廣告用獲確認的 LALANEW 排版及官方白色 Rewards 標誌。 |
 
 消防局按照片重新建模。[香港消防處年報照片](https://www.hkfsd.gov.hk/images/review_11/tc_eng/4_operations.pdf#page=18)
 
