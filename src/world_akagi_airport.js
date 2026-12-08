@@ -17,6 +17,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { AIRPORT_WORLD_SCALE } from './vehicle_dimensions.js';
 import { buildAirportCoast } from './airport_coast.js';
+import { addAirportBillboards } from './airport_billboards.js';
 import {
   AIRPORT_APRON_LAYOUT, AIRPORT_CARGO_EQUIPMENT, AIRPORT_CATERING_MODEL, AIRPORT_HANGAR_LAYOUT, AIRPORT_PARKED_CATERING,
   AIRPORT_RUNWAY_LAYOUT, AIRPORT_STANDS, AIRPORT_TERMINALS,
@@ -387,6 +388,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
   const dummy = new THREE.Object3D();
   const kit = createAirportMaterialKit(maxAniso);
   const softGlowTex = createSoftGlowTex();
+  const billboardsReady = addAirportBillboards(scene, track, maxAniso, isMobile);
 
   const spinFans = [];
   const strobeLights = [];
@@ -1728,7 +1730,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     colliders,
     gimmicks,
     updateWorld,
-    readyPromise: Promise.all([readyPromise, cargoEquipmentReady, fixturesReady, coast.ready]).then(() => {
+    readyPromise: Promise.all([readyPromise, cargoEquipmentReady, fixturesReady, coast.ready, billboardsReady]).then(() => {
       dracoLoader.dispose();
       loadedModels.clear();
     }),
