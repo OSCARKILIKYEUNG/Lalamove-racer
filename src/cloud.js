@@ -207,7 +207,7 @@ export function sampleGhostAtTime(samples, t, interval = 0.2) {
  * Compute live time delta (seconds) between player and ghost at the player's current totalProgress.
  * Negative => player is AHEAD of opponent; Positive => player is BEHIND opponent.
  */
-export function computeChallengeDelta(ghostSamples, playerTime, playerTotalProgress, targetTotalTime, interval = 0.2) {
+export function computeChallengeDelta(ghostSamples, playerTime, playerTotalProgress, targetTotalTime, interval = 0.2, finishProgress = 4) {
   if (ghostSamples && ghostSamples.length >= 2) {
     // Linear/binary scan for first sample with p >= playerTotalProgress
     let lo = 0;
@@ -232,7 +232,7 @@ export function computeChallengeDelta(ghostSamples, playerTime, playerTotalProgr
   }
 
   // Fallback when opponent record has no ghost trace: compare against average pace
-  const expectedOppTime = (playerTotalProgress / 4.0) * targetTotalTime;
+  const expectedOppTime = (playerTotalProgress / finishProgress) * targetTotalTime;
   return playerTime - expectedOppTime;
 }
 
