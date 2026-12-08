@@ -171,11 +171,50 @@ const MacroCinemaShader = {
 // 1. RENDERER, 5200K PHOTOREALISTIC DAYLIGHT LIGHTING & COMPOSER
 // =========================================================================
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const graphicsRecovery = document.getElementById('graphics-recovery');
+const graphicsStatus = document.getElementById('graphics-status');
+let graphicsLost = false;
+let graphicsLossCount = 0;
+let gameReady = false;
+let resizePending = false;
+function showGraphicsStatus(message) {
+  graphicsStatus.textContent = message;
+  graphicsRecovery.hidden = false;
+}
+document.getElementById('btn-reload-game').addEventListener('click', () => location.reload());
+
+let mobilePixelRatio = 1;
+if (IS_MOBILE) {
+  try {
+    if (sessionStorage.getItem('lalamove_graphics_recovery') === '1') mobilePixelRatio = 0.7;
+  } catch { /* Storage can be unavailable in private browser sessions. */ }
+}
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: !IS_MOBILE,
+    powerPreference: IS_MOBILE ? 'default' : 'high-performance',
+  });
+} catch (error) {
+  showGraphicsStatus('3D graphics could not start. Reload the game to try again.');
+  throw error;
+}
 const airportLight = AIRPORT_ROOM_PROFILES.air_s1;
-// Mobile: crisp retina DPR up to 1.5 with native WebGL2 MSAA direct rendering (zero multi-pass bloom lag!)
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_MOBILE ? 1.5 : 1.5));
-renderer.setSize(window.innerWidth, window.innerHeight);
+function resizeMobileBuffer(width, height) {
+  const pixelRatio = Math.min(
+    window.devicePixelRatio || 1, mobilePixelRatio, Math.sqrt(500_000 / (width * height))
+  );
+  if (renderer.getPixelRatio() !== pixelRatio || canvas.width !== Math.floor(width * pixelRatio)
+      || canvas.height !== Math.floor(height * pixelRatio)) {
+    renderer.setDrawingBufferSize(width, height, pixelRatio);
+  }
+}
+if (IS_MOBILE) resizeMobileBuffer(window.innerWidth, window.innerHeight);
+else {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
 renderer.toneMapping = IS_AIRPORT ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = IS_AIRPORT
   ? (IS_MOBILE ? 0.99 : 0.96)
@@ -183,6 +222,8 @@ renderer.toneMappingExposure = IS_AIRPORT
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = IS_AIRPORT || IS_MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = !IS_MOBILE;
+renderer.shadowMap.needsUpdate = true;
 
 const maxAniso = Math.min(IS_MOBILE ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
 
@@ -192,9 +233,6 @@ scene.fog = new THREE.FogExp2(
   IS_AIRPORT ? '#a3abb4' : (IS_OUTDOOR ? '#7ebcf2' : '#d6dde4'),
   IS_AIRPORT ? 0.00019 : (IS_OUTDOOR ? 0.00085 : 0.0014)
 );
-scene.environment = IS_AIRPORT
-  ? createSunsetAirportEnvironment(renderer)
-  : (IS_OUTDOOR ? createSunlitCoastalEnvironment(renderer) : createLivingRoomEnvironment(renderer));
 scene.environmentIntensity = IS_AIRPORT ? airportLight.envInt : (IS_OUTDOOR ? 0.84 : 0.92);
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.18, IS_AIRPORT ? 13200 : (IS_OUTDOOR ? 720 : 220));
@@ -217,7 +255,7 @@ if (IS_AIRPORT) {
   sunLight.shadow.radius = IS_MOBILE ? 1.7 : 2.8;
   sunLight.shadow.intensity = 0.76;
 }
-const shadowMapRes = IS_MOBILE ? 1024 : 2048;
+const shadowMapRes = IS_MOBILE ? 512 : 2048;
 sunLight.shadow.mapSize.set(shadowMapRes, shadowMapRes);
 sunLight.shadow.camera.near = 4 * worldScale;
 sunLight.shadow.camera.far = (IS_AIRPORT ? 255 : (IS_OUTDOOR ? 148 : 96)) * worldScale;
@@ -242,7 +280,7 @@ const fillLight = new THREE.DirectionalLight(IS_AIRPORT ? '#bfcee2' : (IS_OUTDOO
 fillLight.position.set(28, 16, 26);
 scene.add(fillLight);
 
-// EffectComposer on Desktop only; Mobile renders directly via native WebGL2 MSAA for locked 60 FPS & crisp edges!
+// Phones render directly to keep one framebuffer and avoid post-processing passes.
 let composer = null;
 let bloomPass = null;
 let cinemaPass = { uniforms: { uChromatic: { value: 0.0004 }, uVignette: { value: IS_OUTDOOR ? 0.14 : 0.20 }, uBokehStrength: { value: IS_OUTDOOR ? 0.0 : 1.05 }, uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) } } };
@@ -270,8 +308,13 @@ if (!IS_MOBILE) {
   composer.addPass(new OutputPass());
 }
 function renderFrame() {
-  if (composer) composer.render();
-  else renderer.render(scene, camera);
+  try {
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
+  } catch (error) {
+    // The graphics driver can reset during a draw, before its loss event is dispatched.
+    if (!renderer.getContext().isContextLost()) throw error;
+  }
 }
 
 // Grounded Photorealistic Lighting Grading Profiles (Apartment + Delivery GP + Sunset Airport!)
@@ -308,14 +351,59 @@ const gimmicks = IS_OUTDOOR
 const audio = createToyAudioEngine();
 const particles = createGameJuiceParticles(scene);
 
-const airportHdriPromise = IS_AIRPORT ? world.loadLighting(renderer) : Promise.resolve();
+let fallbackEnvironment;
+async function loadEnvironment() {
+  const hasAirportPhoto = IS_AIRPORT && await world.loadLighting(renderer);
+  if (renderer.getContext().isContextLost()) return;
+  fallbackEnvironment?.dispose();
+  fallbackEnvironment = null;
+  if (hasAirportPhoto) return;
+  fallbackEnvironment = IS_AIRPORT
+    ? createSunsetAirportEnvironment(renderer)
+    : (IS_OUTDOOR ? createSunlitCoastalEnvironment(renderer) : createLivingRoomEnvironment(renderer));
+  scene.environment = fallbackEnvironment;
+  scene.environmentRotation.y = 0;
+}
+const environmentReady = loadEnvironment();
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  graphicsLost = true;
+  graphicsLossCount++;
+  if (IS_MOBILE) {
+    mobilePixelRatio = 0.7;
+    try { sessionStorage.setItem('lalamove_graphics_recovery', '1'); } catch { /* Optional. */ }
+  }
+  if (gameReady) {
+    clearAllInputs();
+    audio.updateEngine({ active: false });
+  }
+  showGraphicsStatus('Graphics interrupted. The race will resume when graphics recover.');
+});
+canvas.addEventListener('webglcontextrestored', async () => {
+  const recoveringLoss = graphicsLossCount;
+  try {
+    await environmentReady;
+    if (recoveringLoss !== graphicsLossCount) return;
+    await loadEnvironment();
+    if (recoveringLoss !== graphicsLossCount || renderer.getContext().isContextLost()) return;
+    resizePending = true;
+    renderer.shadowMap.needsUpdate = true;
+    if (gameReady) clearAllInputs();
+    graphicsLost = false;
+    graphicsRecovery.hidden = true;
+  } catch (error) {
+    if (recoveringLoss !== graphicsLossCount) return;
+    console.error('Could not restore race graphics', error);
+    showGraphicsStatus('Graphics could not recover. Reload the game to try again.');
+  }
+});
 
 const [van, spectators, , , pavement] = await Promise.all([
   createLalamoveVan(maxAniso, { fullScale: IS_AIRPORT, unitsPerMetre: 1 / worldScale }),
   IS_OUTDOOR ? Promise.resolve({ colliders: [], update() {} }) : spawnTracksideToySpectators(scene, track),
   world.readyPromise || Promise.resolve(),
-  airportHdriPromise,
-  IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso) : 'original',
+  environmentReady,
+  IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso, IS_MOBILE) : 'original',
 ]);
 const allColliders = [
   ...(world.colliders || []),
@@ -636,6 +724,7 @@ function resetRaceState() {
 }
 
 function startGame(opts = {}) {
+  if (graphicsLost) return;
   audio.initAudio();
   if (racePhase === 'countdown' || racePhase === 'racing') return;
   setChallengeTarget(opts.challenge);
@@ -645,16 +734,6 @@ function startGame(opts = {}) {
   ui.board?.classList.remove('visible');
   ui.hudRoot?.classList.add('visible');
   ui.touch?.classList.toggle('visible', IS_MOBILE);
-  if (IS_MOBILE && !opts.skipFullscreen) {
-    try {
-      const el = document.documentElement;
-      if (!document.fullscreenElement && el.requestFullscreen) {
-        el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
-          try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch { /* unsupported */ }
-        }).catch(() => {});
-      }
-    } catch { /* fullscreen unsupported (e.g. iPhone Safari) */ }
-  }
 
   resetRaceState();
   isPlaying = true;
@@ -753,7 +832,7 @@ function isTypingTarget(e) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (isTypingTarget(e)) return;
+  if (graphicsLost || isTypingTarget(e)) return;
   const startKey = e.code === 'Enter' || e.code === 'Space';
   if (racePhase === 'title' && startKey && e.target?.closest?.('button, a[href]')) return;
   const preventCodes = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
@@ -861,7 +940,7 @@ function hitTestTouchButton(clientX, clientY, pad = 12) {
 }
 
 function syncFromTouchList(e) {
-  if (!isPlaying || !ui.touch?.classList.contains('visible')) {
+  if (graphicsLost || !isPlaying || !ui.touch?.classList.contains('visible')) {
     if (activeTouchKeys.size > 0) {
       activeTouchKeys.clear();
       applyTouchState();
@@ -926,7 +1005,13 @@ window.addEventListener('pointercancel', releaseMousePointer);
 window.addEventListener('blur', clearAllInputs);
 window.addEventListener('pagehide', clearAllInputs);
 window.addEventListener('orientationchange', clearAllTouchInputs);
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllInputs(); });
+document.addEventListener('visibilitychange', () => {
+  lastTime = performance.now();
+  if (document.hidden) {
+    clearAllInputs();
+    audio.updateEngine({ active: false });
+  }
+});
 
 function refreshAutoBtn() {
   if (!ui.autoBtn) return;
@@ -1107,18 +1192,7 @@ if (urlChallenge?.courseId === courseId && ui.challengeInvite && ui.challengeAcc
 // =========================================================================
 // 4. LIVE 5-ROOM MINI-MAP RENDERER (Matching Image 1 Floorplan!)
 // =========================================================================
-function drawMiniMap() {
-  if (!mmCtx || !ui.minimap) return;
-  const W = ui.minimap.width, H = ui.minimap.height;
-  mmCtx.clearRect(0, 0, W, H);
-
-  const minX = IS_AIRPORT ? AKAGI_TABLE.minX : (IS_DELIVERY ? -108 : -74);
-  const maxX = IS_AIRPORT ? AKAGI_TABLE.maxX : (IS_DELIVERY ? +108 : +74);
-  const minZ = IS_AIRPORT ? AKAGI_TABLE.minZ : (IS_DELIVERY ? -75 : -48);
-  const maxZ = IS_AIRPORT ? AKAGI_TABLE.maxZ : (IS_DELIVERY ? +75 : +48);
-  const tx = (wx) => 8 + ((wx - minX) / (maxX - minX)) * (W - 16);
-  const ty = (wz) => 8 + ((wz - minZ) / (maxZ - minZ)) * (H - 16);
-
+function drawMiniMapBackground(ctx, tx, ty) {
   const rooms = IS_AIRPORT ? AKAGI_MINIMAP_ROOMS : (IS_DELIVERY ? DELIVERY_MINIMAP_ROOMS : [
     { x0: -72, z0: -46, x1: -24, z1: 2,  col: 'rgba(182, 132, 86, 0.34)' }, // Living
     { x0: -24, z0: -46, x1: 22,  z1: 2,  col: 'rgba(205, 185, 154, 0.34)' }, // Bedroom
@@ -1127,40 +1201,60 @@ function drawMiniMap() {
     { x0: 2,   z0: 2,   x1: 72,  z1: 46, col: 'rgba(218, 224, 232, 0.34)' }, // Kitchen
   ]);
   for (const r of rooms) {
-    mmCtx.fillStyle = r.col;
-    mmCtx.fillRect(tx(r.x0), ty(r.z0), tx(r.x1) - tx(r.x0), ty(r.z1) - ty(r.z0));
-    mmCtx.strokeStyle = 'rgba(255,255,255,0.38)';
-    mmCtx.lineWidth = 1;
-    mmCtx.strokeRect(tx(r.x0), ty(r.z0), tx(r.x1) - tx(r.x0), ty(r.z1) - ty(r.z0));
+    ctx.fillStyle = r.col;
+    ctx.fillRect(tx(r.x0), ty(r.z0), tx(r.x1) - tx(r.x0), ty(r.z1) - ty(r.z0));
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(tx(r.x0), ty(r.z0), tx(r.x1) - tx(r.x0), ty(r.z1) - ty(r.z0));
   }
 
   // Draw glowing Orange Hot Wheels Closed Circuit Spine!
-  mmCtx.strokeStyle = '#ff7224';
-  mmCtx.lineWidth = 3.2;
-  mmCtx.beginPath();
+  ctx.strokeStyle = '#ff7224';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
   for (let i = 0; i < track.N; i += 4) {
     const p = track.samples[i].pos;
-    if (i === 0) mmCtx.moveTo(tx(p.x), ty(p.z));
-    else mmCtx.lineTo(tx(p.x), ty(p.z));
+    if (i === 0) ctx.moveTo(tx(p.x), ty(p.z));
+    else ctx.lineTo(tx(p.x), ty(p.z));
   }
-  if (!track.open) mmCtx.closePath();
-  mmCtx.stroke();
+  if (!track.open) ctx.closePath();
+  ctx.stroke();
 
   // Start/Finish white notch
   const sp0 = track.samples[0].pos;
-  mmCtx.fillStyle = '#ffffff';
-  mmCtx.fillRect(tx(sp0.x) - 2, ty(sp0.z) - 4, 4, 8);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(tx(sp0.x) - 2, ty(sp0.z) - 4, 4, 8);
   if (track.open) {
     // Sprint: green START notch + checkered FINISH notch
-    mmCtx.fillStyle = '#18c474';
-    mmCtx.fillRect(tx(sp0.x) - 2, ty(sp0.z) - 4, 4, 8);
+    ctx.fillStyle = '#18c474';
+    ctx.fillRect(tx(sp0.x) - 2, ty(sp0.z) - 4, 4, 8);
     const spF = track.samples[track.N - 1].pos;
-    mmCtx.fillStyle = '#ffffff';
-    mmCtx.fillRect(tx(spF.x) - 2, ty(spF.z) - 4, 4, 8);
-    mmCtx.strokeStyle = '#181a1e';
-    mmCtx.lineWidth = 1.2;
-    mmCtx.strokeRect(tx(spF.x) - 2, ty(spF.z) - 4, 4, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(tx(spF.x) - 2, ty(spF.z) - 4, 4, 8);
+    ctx.strokeStyle = '#181a1e';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(tx(spF.x) - 2, ty(spF.z) - 4, 4, 8);
   }
+}
+
+let minimapBackground = null;
+function drawMiniMap() {
+  if (!mmCtx || !ui.minimap) return;
+  const W = ui.minimap.width, H = ui.minimap.height;
+  const minX = IS_AIRPORT ? AKAGI_TABLE.minX : (IS_DELIVERY ? -108 : -74);
+  const maxX = IS_AIRPORT ? AKAGI_TABLE.maxX : (IS_DELIVERY ? +108 : +74);
+  const minZ = IS_AIRPORT ? AKAGI_TABLE.minZ : (IS_DELIVERY ? -75 : -48);
+  const maxZ = IS_AIRPORT ? AKAGI_TABLE.maxZ : (IS_DELIVERY ? +75 : +48);
+  const tx = (wx) => 8 + ((wx - minX) / (maxX - minX)) * (W - 16);
+  const ty = (wz) => 8 + ((wz - minZ) / (maxZ - minZ)) * (H - 16);
+  mmCtx.clearRect(0, 0, W, H);
+  if (!minimapBackground || minimapBackground.width !== W || minimapBackground.height !== H) {
+    minimapBackground = document.createElement('canvas');
+    minimapBackground.width = W;
+    minimapBackground.height = H;
+    drawMiniMapBackground(minimapBackground.getContext('2d'), tx, ty);
+  }
+  mmCtx.drawImage(minimapBackground, 0, 0);
 
   // Live Ghost Van glowing cyan dot on 5-room mini-map!
   if (challengeTarget && ghostVan.root.visible) {
@@ -1186,6 +1280,7 @@ const camPosSmooth = new THREE.Vector3(-56, 2.4, -32);
 const camLookSmooth = new THREE.Vector3(-44, 1.0, -32);
 let chromaSmooth = 0.0004;
 let vigSmooth = 0.20;
+let nextShadowUpdate = 0;
 
 function stepSimulation(rawDt) {
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
@@ -1655,14 +1750,20 @@ function stepSimulation(rawDt) {
   const isBraking = isPlaying && ((inp.brake > 0 && vFwd > 0.5) || inp.drift);
   van.setLightingState(IS_AIRPORT ? 0.0 : (proj.zone.room === 'bedroom' ? 0.35 : 0.15), isBraking);
 
-  // Texel-snapped Dynamic Shadow Frustum centered ahead of the van (razor-sharp zero-shimmer tree & building shadows!)
-  const leadDist = IS_OUTDOOR ? 14.0 : 0.0;
-  const texelWorld = (shadowRange * 2) / shadowMapRes;
-  const shX = Math.round((car.x + nFwdX * leadDist) / texelWorld) * texelWorld;
-  const shZ = Math.round((car.z + nFwdZ * leadDist) / texelWorld) * texelWorld;
-  sunLight.position.set(shX + sunOffset.x, car.y + sunOffset.y, shZ + sunOffset.z);
-  sunLight.target.position.set(shX, car.y, shZ);
-  sunLight.target.updateMatrixWorld();
+  // Update the light and its shadow together so the cached map remains aligned.
+  if (!IS_MOBILE || simTime >= nextShadowUpdate) {
+    const leadDist = IS_OUTDOOR ? 14.0 : 0.0;
+    const texelWorld = (shadowRange * 2) / shadowMapRes;
+    const shX = Math.round((car.x + nFwdX * leadDist) / texelWorld) * texelWorld;
+    const shZ = Math.round((car.z + nFwdZ * leadDist) / texelWorld) * texelWorld;
+    sunLight.position.set(shX + sunOffset.x, car.y + sunOffset.y, shZ + sunOffset.z);
+    sunLight.target.position.set(shX, car.y, shZ);
+    sunLight.target.updateMatrixWorld();
+    if (IS_MOBILE) {
+      nextShadowUpdate = simTime + 1 / 15;
+      renderer.shadowMap.needsUpdate = true;
+    }
+  }
 
   // Tire smoke, rubber skid marks and water spray.
   if (isPlaying) {
@@ -1772,18 +1873,25 @@ function updateCamera(dt, fwdX, fwdZ, speed) {
 }
 
 let fpsFrames = 0, fpsAccum = 0;
+let nextMobileHudUpdate = 0;
 function updateHUD(dt, speed, proj) {
   if (toastTimer > 0) {
     toastTimer -= dt;
     if (toastTimer <= 0 && ui.toastBox) ui.toastBox.classList.remove('visible');
   }
 
-  fpsFrames++; fpsAccum += dt;
-  if (fpsAccum >= 0.4) {
-    if (ui.fpsVal) ui.fpsVal.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
-    fpsFrames = 0; fpsAccum = 0;
+  if (!IS_MOBILE) {
+    fpsFrames++; fpsAccum += dt;
+    if (fpsAccum >= 0.4) {
+      if (ui.fpsVal) ui.fpsVal.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+      fpsFrames = 0; fpsAccum = 0;
+    }
   }
   if (!isPlaying) return;
+  if (IS_MOBILE) {
+    if (simTime < nextMobileHudUpdate) return;
+    nextMobileHudUpdate = simTime + 1 / 15;
+  }
 
   const tStr = formatTime(car.raceTime);
   if (ui.sectorTitle) ui.sectorTitle.textContent = proj.zone.sectorName;
@@ -1816,25 +1924,57 @@ function updateHUD(dt, speed, proj) {
   drawMiniMap();
 }
 
-window.addEventListener('resize', () => {
-  const w = window.innerWidth, h = window.innerHeight;
+window.addEventListener('resize', () => { resizePending = true; });
+function resizeGame() {
+  const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
+  if (IS_MOBILE) resizeMobileBuffer(w, h);
+  else renderer.setSize(w, h);
   composer?.setSize(w, h);
   bloomPass?.setSize(w, h);
   cinemaPass.uniforms.uResolution.value.set(w, h);
-});
+  resizePending = false;
+}
 
 let lastTime = performance.now();
 let rafPaused = false;
+let frameWindowSeconds = 0;
+let frameWindowCount = 0;
 function animate(now) {
   requestAnimationFrame(animate);
-  if (rafPaused) return;
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const elapsed = Math.max(0, (now - lastTime) / 1000);
   lastTime = now;
-  stepSimulation(dt);
+  if (rafPaused || graphicsLost || document.hidden) return;
+
+  if (IS_MOBILE) {
+    if (racePhase === 'racing' && mobilePixelRatio > 0.7) {
+      frameWindowSeconds += elapsed;
+      frameWindowCount++;
+      if (frameWindowSeconds >= 1.8) {
+        if (frameWindowSeconds / frameWindowCount > 1 / 35) {
+          mobilePixelRatio = mobilePixelRatio === 1 ? 0.85 : 0.7;
+          resizePending = true;
+        }
+        frameWindowSeconds = 0;
+        frameWindowCount = 0;
+      }
+    } else {
+      frameWindowSeconds = 0;
+      frameWindowCount = 0;
+    }
+  }
+  if (resizePending) resizeGame();
+  if (IS_MOBILE) {
+    // Keep slow rendering from advancing the race in a single large physics step.
+    const delta = Math.min(0.15, elapsed);
+    const steps = Math.max(1, Math.ceil(delta * 30));
+    for (let i = 0; i < steps; i++) stepSimulation(delta / steps);
+  } else {
+    stepSimulation(Math.min(0.05, elapsed));
+  }
   renderFrame();
 }
+gameReady = true;
 requestAnimationFrame(animate);
 
 // Deterministic QA Hooks for Playwright Multi-Room + Image-1 Blueprint + Image-2 Hero Angle Verification!
@@ -1844,8 +1984,8 @@ window.__TOY_EXPRESS__ = {
   hideToast() { toastTimer = 0; ui.toastBox?.classList.remove('visible'); },
   setPaused(p) { rafPaused = Boolean(p); },
   setCameraOverride(cfg) { customCameraOverride = cfg; },
-  startRace(opts = {}) { startGame({ skipFullscreen: true, ...opts }); },
-  restartRace() { racePhase = 'title'; startGame({ skipFullscreen: true, skipCountdown: true }); },
+  startRace(opts = {}) { startGame(opts); },
+  restartRace() { racePhase = 'title'; startGame({ skipCountdown: true }); },
   skipCountdown() { if (racePhase === 'countdown') beginRacing(); },
   forceFinishLaps(n = 4) {
     // QA helper: simulate n completed laps (or 4 sector splits on the sprint) so the finish flow can be tested quickly

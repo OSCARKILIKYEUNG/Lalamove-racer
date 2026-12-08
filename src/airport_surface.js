@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 
-async function loadSurfaceMaps(asset, maxAniso) {
+async function loadSurfaceMaps(asset, maxAniso, isMobile) {
   const loader = new THREE.TextureLoader();
+  const resolution = isMobile ? '512' : '1k';
   const [colour, normal, roughness] = await Promise.all(['diff', 'nor_gl', 'rough'].map(async (map) => {
-    const url = new URL('../assets/textures/airport/' + asset + '_' + map + '_1k.jpg', import.meta.url);
+    const url = new URL('../assets/textures/airport/' + asset + '_' + map + '_' + resolution + '.jpg', import.meta.url);
     const texture = await loader.loadAsync(url.href);
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.anisotropy = maxAniso;
@@ -102,18 +103,18 @@ function addScannedMaterial(material, maps, repeats, strength) {
   material.needsUpdate = true;
 }
 
-export async function applyAirportPavement(track, { apron, runway, verges }, maxAniso) {
+export async function applyAirportPavement(track, { apron, runway, verges }, maxAniso, isMobile = false) {
   try {
     const [asphalt, concrete] = await Promise.all([
-      loadSurfaceMaps('asphalt_track', maxAniso),
-      loadSurfaceMaps('concrete_floor_01', maxAniso),
+      loadSurfaceMaps('asphalt_track', maxAniso, isMobile),
+      loadSurfaceMaps('concrete_floor_01', maxAniso, isMobile),
     ]);
     addDetail(track.road, asphalt, 'race deck');
     addDetail(apron, concrete, 'apron');
     addDetail(runway, asphalt, 'runway');
     const details = await Promise.allSettled([
-      loadSurfaceMaps('grass_path_3', maxAniso),
-      loadSurfaceMaps('concrete_wall_009', maxAniso),
+      loadSurfaceMaps('grass_path_3', maxAniso, isMobile),
+      loadSurfaceMaps('concrete_wall_009', maxAniso, isMobile),
     ]);
     if (details[0].status === 'fulfilled') {
       const grass = verges[0].material;
