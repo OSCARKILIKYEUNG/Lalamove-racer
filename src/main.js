@@ -764,7 +764,7 @@ function finishRace() {
   const totalTime = car.raceTime;
   const lapTimes = car.lapTimes.slice(0, car.totalLaps);
   const bestLap = lapTimes.length ? Math.min(...lapTimes) : null;
-  ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: car.totalLaps });
+  ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: IS_AIRPORT ? 1 : car.totalLaps });
   const ghostSampleCount = Math.min(ghostRecord.length, MAX_GHOST_SAMPLES);
 
   lastFinishedRecord = {
@@ -1132,16 +1132,28 @@ async function openBoard() {
   if (!ui.board || !ui.boardList) return;
   ui.board.classList.add('visible');
   ui.boardList.innerHTML = '<li class="board-empty">Loading leaderboard...</li>';
+  const loadingRow = ui.boardList.firstElementChild;
   try {
     const { records } = await fetchLeaderboard(5, courseId);
-    ui.boardList.innerHTML = records.length ? records.map((record, index) => `
+    if (ui.boardList.firstElementChild !== loadingRow) return;
+    ui.boardList.innerHTML = records.length ? records.map((record, index) => {
+      const name = escapeHtml(record.name);
+      return `
       <li class="board-row">
         <span class="rank" aria-hidden="true">${index + 1}</span>
-        <span class="who">${escapeHtml(record.name)}</span>
-      </li>`).join('') : '<li class="board-empty">No race records yet.</li>';
+        <span class="who">${name}</span>
+        <span class="time">${formatTime(record.totalTime)}</span>
+        <button type="button" class="btn-challenge" aria-label="Challenge ${name}"><span aria-hidden="true">👻</span> CHALLENGE</button>
+      </li>`;
+    }).join('') : '<li class="board-empty">No race records yet.</li>';
+    ui.boardList.querySelectorAll('.btn-challenge').forEach((button, index) => {
+      button.addEventListener('click', () => startGame({ challenge: records[index] }));
+    });
   } catch (err) {
-    console.warn('Leaderboard load failed:', err);
-    ui.boardList.innerHTML = '<li class="board-empty">Could not load the leaderboard.</li>';
+    if (ui.boardList.firstElementChild === loadingRow) {
+      console.warn('Leaderboard load failed:', err);
+      ui.boardList.innerHTML = '<li class="board-empty">Could not load the leaderboard.</li>';
+    }
   }
 }
 
@@ -1152,8 +1164,8 @@ function setChallengeTarget(rec) {
     totalTime: rec.totalTime,
     lapTimes: rec.lapTimes || [],
     bestLap: rec.bestLap,
-    ghostSamples: decodeGhostSamples(rec.ghost || ''),
-    ghostInterval: rec.ghostInterval || GHOST_INTERVAL,
+    ghostSamples: rec === challengeTarget ? challengeTarget.ghostSamples : decodeGhostSamples(rec.ghost || ''),
+    ghostInterval: Number.isFinite(rec.ghostInterval) && rec.ghostInterval > 0 ? rec.ghostInterval : GHOST_INTERVAL,
   } : null;
   if (challengeTarget) ghostVan.setLabel(challengeTarget.name);
   ghostVan.setVisible((challengeTarget?.ghostSamples.length ?? 0) > 1);
@@ -1177,7 +1189,7 @@ ui.boardClose?.addEventListener('click', () => {
 });
 ui.resSubmit?.addEventListener('click', handleSubmit);
 ui.resShare?.addEventListener('click', handleShare);
-ui.resAgain?.addEventListener('click', () => { racePhase = 'title'; startGame(); });
+ui.resAgain?.addEventListener('click', () => startGame({ challenge: challengeTarget }));
 ui.resName?.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleSubmit(); });
 
 // A shared link is an invitation. Only its own button starts a challenge.
@@ -1704,7 +1716,8 @@ function stepSimulation(rawDt) {
     }
     if (racePhase === 'racing' && ui.challengeDelta) {
       const pTotal = (car.lap - 1) + car.maxProgressThisLap;
-      const delta = computeChallengeDelta(gs, car.raceTime, pTotal, challengeTarget.totalTime, challengeTarget.ghostInterval);
+      const finishProgress = IS_AIRPORT ? 1 : car.totalLaps;
+      const delta = computeChallengeDelta(gs, car.raceTime, pTotal, challengeTarget.totalTime, challengeTarget.ghostInterval, finishProgress);
       ui.challengeDelta.textContent = `${delta <= 0 ? '-' : '+'}${Math.abs(delta).toFixed(2)}s`;
       ui.challengeDelta.className = delta <= 0 ? 'ahead' : 'behind';
     }
