@@ -38,6 +38,21 @@ import {
   buildApronMarshaler,
 } from './airport_models.js';
 
+const MOBILE_MODELS = new Set([
+  'airport-a350-detail.glb',
+  'airport-apron-bus.glb',
+  'airport-baggage-train.glb',
+  'airport-fire-station.glb',
+  'airport-jet-bridge-upgraded.glb',
+  'airport-pavilion.glb',
+  'airport-pushback-detail.glb',
+  'airport-ref-catering-truck.glb',
+  'airport-ref-guide-buggy.glb',
+  'airport-terminal-1-ref.glb',
+  'nasa_radar_dish.glb',
+  'three_ferrari.glb',
+]);
+
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -331,6 +346,25 @@ function alignGroupToTrack(grp, sp, latOffset = 0, yOffset = 0) {
   grp.quaternion.setFromRotationMatrix(m);
 }
 
+function buildApronCone(kit) {
+  const cone = new THREE.Group();
+  const rubber = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.08, 0.70), kit.rubberMat);
+  rubber.position.y = 0.04;
+  cone.add(rubber);
+  const orange = new THREE.MeshStandardMaterial({ color: '#f46628', roughness: 0.80 });
+  const stripe = new THREE.MeshStandardMaterial({ color: '#e8e4da', roughness: 0.58 });
+  for (const [bottom, top, start, end, material] of [
+    [0.27, 0.18, 0.08, 0.52, orange],
+    [0.18, 0.135, 0.52, 0.70, stripe],
+    [0.135, 0.048, 0.70, 1.10, orange],
+  ]) {
+    const section = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, end - start, 10), material);
+    section.position.y = (start + end) * 0.5;
+    cone.add(section);
+  }
+  return cone;
+}
+
 const coastalLight = {
   sunCol: new THREE.Color('#ffe2bf'), sunInt: 1.66,
   hemiSky: new THREE.Color('#cfdee9'), hemiInt: 0.94,
@@ -401,7 +435,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
   // =========================================================================
   // 1. REAL-TIME PHYSICAL SUNSET SKY DOME (Paired w/ Real Camera `venice_sunset_1k.hdr` IBL!) + SMOOTH GLSL OCEAN!
   // =========================================================================
-  const coast = buildAirportCoast(scene);
+  const coast = buildAirportCoast(scene, isMobile);
 
   // Real 3D Twin-Tower Cable-Stayed Coastal Suspension Bridge across the Sunset Bay (like Tsing Ma / Kansai Sky Gate!)
   {
@@ -464,7 +498,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
       new THREE.PlaneGeometry(24, 2.8),
       new THREE.MeshStandardMaterial({
         map: createPerimeterMeshTexture(maxAniso), metalness: 0.56, roughness: 0.65,
-        side: THREE.DoubleSide, alphaTest: 0.19, alphaToCoverage: true,
+        side: THREE.DoubleSide, alphaTest: 0.19, alphaToCoverage: !isMobile,
       }),
       fencePts.length
     );
@@ -656,6 +690,11 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     const poleGeo = new THREE.CylinderGeometry(0.11, 0.17, 7.8, 8);
     const armGeo = new THREE.CylinderGeometry(0.08, 0.10, 3.2, 6);
     const headGeo = new THREE.BoxGeometry(0.65, 0.18, 1.15);
+    const ledGeo = new THREE.PlaneGeometry(0.55, 0.95);
+    const lampBatches = isMobile
+      ? [[poleGeo, kit.steelMat], [armGeo, kit.steelMat], [headGeo, kit.darkMat], [ledGeo, kit.glowAmber]]
+        .map(([geometry, material]) => new THREE.InstancedMesh(geometry, material, lampIndices.length))
+      : null;
     const lampHaloPositions = [];
     for (let k = 0; k < lampIndices.length; k++) {
       const sp = samples[lampIndices[k]];
@@ -670,16 +709,22 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
       arm.rotation.z = side * 1.18; lg.add(arm);
       const head = new THREE.Mesh(headGeo, kit.darkMat);
       head.position.set(-side * 2.65, 8.55, 0); lg.add(head);
-      const led = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.95), kit.glowAmber);
+      const led = new THREE.Mesh(ledGeo, kit.glowAmber);
       led.rotation.x = Math.PI / 2; led.position.set(-side * 2.65, 8.44, 0); lg.add(led);
       alignGroupToTrack(lg, sp, side * (sp.halfW + 0.72), 0);
-      scene.add(lg);
+      if (lampBatches) {
+        lg.updateMatrixWorld(true);
+        lg.children.forEach((part, index) => lampBatches[index].setMatrixAt(k, part.matrixWorld));
+      } else {
+        scene.add(lg);
+      }
       // World position of the warm LED fixture for 1-draw-call Points halo batch
       const wx = sp.pos.x + sp.right.x * (side * (sp.halfW + 0.72 - 2.65));
       const wy = sp.pos.y + 8.42;
       const wz = sp.pos.z + sp.right.z * (side * (sp.halfW + 0.72 - 2.65));
       lampHaloPositions.push(wx, wy, wz);
     }
+    if (lampBatches) scene.add(...lampBatches);
     const lhGeo = new THREE.BufferGeometry();
     lhGeo.setAttribute('position', new THREE.Float32BufferAttribute(lampHaloPositions, 3));
     scene.add(new THREE.Points(lhGeo, new THREE.PointsMaterial({
@@ -969,11 +1014,52 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
   dracoLoader.setDecoderPath('./assets/draco/');
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
-  const loadGlb = (filename) => gltfLoader.loadAsync('./assets/models/' + filename);
+  if (isMobile) dracoLoader.setWorkerLimit(2);
+  const loadedModels = new Map();
+  const pendingModels = [];
+  let activeMobileLoads = 0;
+  function loadNextMobileModel() {
+    if (activeMobileLoads >= 3 || !pendingModels.length) return;
+    activeMobileLoads++;
+    pendingModels.shift()().finally(() => {
+      activeMobileLoads--;
+      loadNextMobileModel();
+    });
+  }
+  const loadGlb = (filename) => {
+    if (!isMobile) return gltfLoader.loadAsync('./assets/models/' + filename);
+    if (!loadedModels.has(filename)) {
+      const asset = MOBILE_MODELS.has(filename) ? 'mobile/' + filename : filename;
+      const load = new Promise((resolve, reject) => {
+        pendingModels.push(() => gltfLoader.loadAsync('./assets/models/' + asset).then(resolve, reject));
+        loadNextMobileModel();
+      });
+      loadedModels.set(filename, load);
+    }
+    return loadedModels.get(filename);
+  };
   const loadStructure = (filename) => loadGlb(filename).catch((error) => {
     console.warn('Using original geometry for ' + filename, error);
     return null;
   });
+  const loadScenicModel = isMobile ? loadStructure : loadGlb;
+  const blendedGlass = new WeakMap();
+  function useMobileGlass(material) {
+    if (!(material?.transmission > 0)) return material;
+    if (!blendedGlass.has(material)) {
+      // Avoid redrawing the entire view for refraction through distant ground-service glass.
+      const glass = material.clone();
+      glass.opacity = Math.min(material.opacity, THREE.MathUtils.lerp(1, 0.35, material.transmission));
+      glass.transmission = 0;
+      glass.transmissionMap = null;
+      glass.thicknessMap = null;
+      glass.transparent = true;
+      glass.depthWrite = false;
+      glass.forceSinglePass = true;
+      blendedGlass.set(material, glass);
+    }
+    return blendedGlass.get(material);
+  }
 
   const setupAirlinerInstance = (templateScene, livery) => {
     const inst = templateScene.clone(true);
@@ -1019,6 +1105,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
   const prepShadows = (root) => {
     root.traverse((o) => {
       if (o.isMesh) {
+        if (isMobile) o.material = Array.isArray(o.material) ? o.material.map(useMobileGlass) : useMobileGlass(o.material);
         o.castShadow = !isMobile && !o.material?.transparent;
         o.receiveShadow = true;
         for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -1036,7 +1123,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     .map(async ({ x, y = 0, z, ry, name, model }) => {
       const gltf = await loadStructure(model);
       if (!gltf) return;
-      const equipment = prepShadows(gltf.scene);
+      const equipment = prepShadows(isMobile ? gltf.scene.clone(true) : gltf.scene);
       equipment.name = name;
       equipment.position.set(x, y, z);
       equipment.rotation.y = ry;
@@ -1045,23 +1132,27 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
       if (y === 0) addAO(x, z, 4.8, 6.5);
     }));
 
+  const upgradedBridgeReady = loadStructure('airport-jet-bridge-upgraded.glb');
+  const originalBridgeReady = isMobile
+    ? upgradedBridgeReady.then(bridge => bridge ? null : loadStructure('jetbridge_module.glb'))
+    : loadGlb('jetbridge_module.glb');
   const readyPromise = Promise.all([
-    loadGlb(AIRPORT_STANDS[0].model),
-    loadGlb('atc_control_tower.glb'),
-    loadGlb('uld_ld3_dolly.glb'),
-    loadGlb('jet_fuel_tanker.glb'),
-    loadGlb('panther_fire_truck.glb'),
-    loadGlb('jetbridge_module.glb'),
-    loadGlb('nasa_radar_dish.glb'),
-    loadGlb('airport-a380.glb'),
-    loadGlb('airport-b787.glb'),
-    loadGlb('amv_evtol.glb'),
-    loadGlb('three_ferrari.glb'),
-    loadGlb('khronos_traffic_cone.glb'),
+    loadScenicModel(AIRPORT_STANDS[0].model),
+    loadScenicModel('atc_control_tower.glb'),
+    loadScenicModel('uld_ld3_dolly.glb'),
+    loadScenicModel('jet_fuel_tanker.glb'),
+    loadScenicModel('panther_fire_truck.glb'),
+    originalBridgeReady,
+    loadScenicModel('nasa_radar_dish.glb'),
+    loadScenicModel('airport-a380.glb'),
+    loadScenicModel('airport-b787.glb'),
+    loadScenicModel('amv_evtol.glb'),
+    loadScenicModel('three_ferrari.glb'),
+    isMobile ? null : loadGlb('khronos_traffic_cone.glb'),
     loadStructure('airport-pavilion.glb'),
     Promise.all(terminalHosts.filter(({ model }) => model).map(async ({ model }) => [model, await loadStructure(model)])),
     loadStructure('airport-vault-hangar.glb'),
-    loadStructure('airport-jet-bridge-upgraded.glb'),
+    upgradedBridgeReady,
     fireSt && loadStructure('airport-fire-station.glb'),
     Promise.all([
       ['push', 'airport-pushback-detail.glb'], ['cater', AIRPORT_CATERING_MODEL],
@@ -1146,35 +1237,38 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
 
     // 1. Populate Real Mixed Commercial Widebody Fleet (Lalamove A350-1000 + AMVLab Airbus A380 + Boeing 787)!
     parkedJetHosts.forEach(({ host, livery }, idx) => {
-      if (idx === 0) {
+      if (idx === 0 && a350Gltf) {
         host.add(setupAirlinerInstance(a350Gltf.scene, livery));
-      } else if (idx === 1) {
+      } else if (idx === 1 && a380Gltf) {
         const a380 = prepShadows(a380Gltf.scene);
         a380.scale.setScalar(toCourseUnits);
         host.add(a380);
-      } else {
+      } else if (idx === 2 && b787Gltf) {
         const b787 = prepShadows(b787Gltf.scene.clone(true));
         b787.scale.setScalar(toCourseUnits);
         host.add(b787);
       }
     });
-    takeoffJetGroup.add(setupAirlinerInstance(a350Gltf.scene, 'lala'));
+    if (a350Gltf) takeoffJetGroup.add(setupAirlinerInstance(a350Gltf.scene, 'lala'));
 
     // Upgrade 2 Distant Inbound Landing Aircraft to real Boeing 787 Dreamliner GLBs!
     for (const ib of inboundPlanes) {
+      if (!b787Gltf) break;
       const ibJet = normalizeGlb(b787Gltf.scene, 15.0, { envBoost: 1.2 });
       ibJet.position.y = -1.2;
       ib.group.add(ibJet);
     }
 
     // 2. Mount Architectural CAD ATC Control Tower & Hook Live Rotating `Radar_Dish`!
-    const atcModel = prepShadows(atcGltf.scene);
-    atcHost.add(atcModel);
-    atcRadarRef.node = atcModel.getObjectByName('Radar_Dish') || null;
+    if (atcGltf) {
+      const atcModel = prepShadows(atcGltf.scene);
+      atcHost.add(atcModel);
+      atcRadarRef.node = atcModel.getObjectByName('Radar_Dish') || null;
+    }
 
     // 3. Batch-Instance 48+ Corrugated LD3 Containers + 4-Wheel Roller Dollies across Cargo Apron!
     const uldParts = [];
-    uldGltf.scene.traverse((o) => {
+    uldGltf?.scene.traverse((o) => {
       if (o.isMesh) uldParts.push({ geo: o.geometry, mat: o.material });
     });
     for (const part of uldParts) {
@@ -1194,14 +1288,17 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
 
     // 4. Mount Batch 2 CAD JET A-1 Aviation Fuel Tankers (with Rounded Bevels + Baked Vertex AO!)
     for (const fh of fuelTankerHosts) {
+      if (!fuelGltf) break;
       fh.add(prepShadows(fuelGltf.scene.clone(true)));
     }
     // 5. Mount Batch 2 CAD 8x8 Rosenbauer Panther Airport Crash Tenders!
     for (const ph of pantherHosts) {
+      if (!pantherGltf) break;
       ph.add(prepShadows(pantherGltf.scene.clone(true)));
     }
     // 6. Mount Batch 2 CAD Articulated Glass-Wall Passenger Jetbridges onto Gate B1 & B2 Terminals!
     for (const jh of jetbridgeHosts) {
+      if (!upgradedBridge && !jbGltf) break;
       const bridge = prepShadows((upgradedBridge || jbGltf).scene.clone(true));
       if (upgradedBridge) bridge.scale.setScalar(toCourseUnits);
       jh.add(bridge);
@@ -1209,7 +1306,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
 
     // 7. OFFICIAL NASA PUBLIC-DOMAIN 3D MODELS (`nasa/NASA-3D-Resources` GitHub!):
     // 7a) NASA 70m Deep Space Parabolic Radar Dish overlooking S3/S4 Runway 07R!
-    if (isTrackClearXZ(-202, 54, 14)) {
+    if (dishGltf && isTrackClearXZ(-202, 54, 14)) {
       const dish = normalizeGlb(dishGltf.scene, 30.0, { envBoost: 1.15 });
       dish.position.set(-202, 0, 54);
       dish.rotation.y = -0.45;
@@ -1218,7 +1315,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     }
     // 8. VIP AIRSIDE APRON SHOWCASE: Three.js Ferrari 458 Italia (Draco GLB) + AMVLab eVTOL Air Taxi + Khronos PBR Traffic Cones!
     // 8a) AMVLab eVTOL Air Taxi parked on S1/S2 Waterfront Vertiport Pad!
-    if (isTrackClearXZ(86, -86, 9)) {
+    if (evtolGltf && isTrackClearXZ(86, -86, 9)) {
       const evtol = normalizeGlb(evtolGltf.scene, 11.5, { envBoost: 1.35 });
       evtol.position.set(86, 0, -86);
       evtol.rotation.y = -0.8;
@@ -1235,7 +1332,7 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     }
     // 8b) Photorealistic Three.js Ferrari 458 Italia (Draco GLB w/ real sunset HDRI clearcoat!) in VIP Apron!
     for (const [fx, fz, fry] of [[78, -54, 0.42], [-126, 62, -0.85]]) {
-      if (!isTrackClearXZ(fx, fz, 5.5)) continue;
+      if (!ferrariGltf || !isTrackClearXZ(fx, fz, 5.5)) continue;
       const ferrari = normalizeGlb(ferrariGltf.scene, 6.2, { envBoost: 1.55 });
       ferrari.position.set(fx, 0, fz);
       ferrari.rotation.y = fry;
@@ -1243,9 +1340,10 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
       addAO(fx, fz, 6.5, 4.0, 0.05);
     }
     // 8c) Khronos glTF-Sample-Assets Photorealistic PBR Traffic Cones framing VIP Apron & Aerospace Display!
+    const mobileCone = isMobile ? buildApronCone(kit) : null;
     for (const [cx, cz] of [[72, -52], [75, -48], [84, -56], [80, -78], [92, -78], [-122, 58], [-130, 66]]) {
       if (!isTrackClearXZ(cx, cz, 3.0)) continue;
-      const cone = normalizeGlb(coneGltf.scene, 1.35, { envBoost: 1.15 });
+      const cone = mobileCone ? mobileCone.clone(true) : normalizeGlb(coneGltf.scene, 1.35, { envBoost: 1.15 });
       cone.position.set(cx, 0, cz);
       scene.add(cone);
     }
@@ -1313,16 +1411,46 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
 
   // B) Animated Sequenced Runway 07R Approach "Rabbit" Optical Lamp Gantries (5 Glowing Lamps + Halos per Gantry!)
   const rabbitLights = [];
+  const rabbitCount = 20;
+  const rabbitPoleGeo = new THREE.CylinderGeometry(0.09, 0.13, 1.8, 8);
   const barSteelGeo = new THREE.BoxGeometry(3.2, 0.16, 0.22);
-  const bulbGeo = new THREE.SphereGeometry(0.20, 10, 8);
-  for (let i = 0; i < 20; i++) {
+  const bulbGeo = new THREE.SphereGeometry(0.20, isMobile ? 6 : 10, isMobile ? 4 : 8);
+  const rabbitMobile = isMobile ? {
+    poles: new THREE.InstancedMesh(rabbitPoleGeo, kit.steelMat, rabbitCount),
+    bars: new THREE.InstancedMesh(barSteelGeo, kit.darkMat, rabbitCount),
+    bulbs: new THREE.InstancedMesh(bulbGeo, new THREE.MeshBasicMaterial(), rabbitCount * 5),
+    haloPositions: [],
+    haloColors: new THREE.BufferAttribute(new Float32Array(rabbitCount * 9), 3),
+    lit: new Array(rabbitCount).fill(null),
+  } : null;
+  const rabbitPosition = new THREE.Vector3();
+  const rabbitMatrix = new THREE.Matrix4();
+  const rabbitColor = new THREE.Color();
+  function placeRabbitInstance(batch, idx, frame, x, y) {
+    rabbitMatrix.makeTranslation(x, y, 0).premultiply(frame);
+    batch.setMatrixAt(idx, rabbitMatrix);
+  }
+  for (let i = 0; i < rabbitCount; i++) {
     const si = Math.min(N - 6, 735 + i * 11);
     const sp = samples[si];
     const preferredSide = i % 2 === 0 ? -1 : 1;
     // Place the full-width gantry on the outside where an inside parapet has been rounded.
     const side = railFrame(sp, preferredSide) ? -preferredSide : preferredSide;
     const g = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 1.8, 8), kit.steelMat);
+    alignGroupToTrack(g, sp, side * (sp.halfW + 2.2), 0);
+    if (rabbitMobile) {
+      g.updateMatrix();
+      placeRabbitInstance(rabbitMobile.poles, i, g.matrix, 0, 0.9);
+      placeRabbitInstance(rabbitMobile.bars, i, g.matrix, 0, 1.82);
+      for (let b = -2; b <= 2; b++) {
+        placeRabbitInstance(rabbitMobile.bulbs, i * 5 + b + 2, g.matrix, b * 0.68, 1.98);
+        if (b % 2 !== 0) continue;
+        rabbitPosition.set(b * 0.68, 1.98, 0).applyMatrix4(g.matrix);
+        rabbitMobile.haloPositions.push(rabbitPosition.x, rabbitPosition.y, rabbitPosition.z);
+      }
+      continue;
+    }
+    const pole = new THREE.Mesh(rabbitPoleGeo, kit.steelMat);
     pole.position.y = 0.9; g.add(pole);
     const crossbar = new THREE.Mesh(barSteelGeo, kit.darkMat);
     crossbar.position.y = 1.82; g.add(crossbar);
@@ -1337,18 +1465,25 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
       const bulb = new THREE.Mesh(bulbGeo, mat);
       bulb.position.x = b * 0.68;
       lampGroup.add(bulb);
-      if (!isMobile || b % 2 === 0) {
-        const hs = new THREE.Sprite(haloMat);
-        hs.position.set(b * 0.68, 0, 0);
-        hs.scale.set(1.55, 1.55, 1);
-        lampGroup.add(hs);
-        halos.push(hs);
-      }
+      const hs = new THREE.Sprite(haloMat);
+      hs.position.set(b * 0.68, 0, 0);
+      hs.scale.set(1.55, 1.55, 1);
+      lampGroup.add(hs);
+      halos.push(hs);
     }
     g.add(lampGroup);
-    alignGroupToTrack(g, sp, side * (sp.halfW + 2.2), 0);
     scene.add(g);
     rabbitLights.push({ mesh: lampGroup, mat, haloMat, halos, idx: i });
+  }
+  if (rabbitMobile) {
+    const halos = new THREE.BufferGeometry();
+    halos.setAttribute('position', new THREE.Float32BufferAttribute(rabbitMobile.haloPositions, 3));
+    halos.setAttribute('color', rabbitMobile.haloColors);
+    const glow = new THREE.PointsMaterial({
+      map: softGlowTex, size: 1.55, sizeAttenuation: true, vertexColors: true,
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    scene.add(rabbitMobile.poles, rabbitMobile.bars, rabbitMobile.bulbs, new THREE.Points(halos, glow));
   }
 
   // B2) PHASE 3: Animated Flush Red/Green Runway Stop-Bar Lights across Runway 07R entry (idx 722)
@@ -1510,10 +1645,30 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     });
 
     // 5. Sequenced Chasing Runway 07R Approach "Rabbit" Flasher Lamps + Optical Halos!
-    const rabPhase = (simTime * 14.0) % 20;
+    const rabPhase = (simTime * 14.0) % rabbitCount;
+    if (rabbitMobile) {
+      let changed = false;
+      for (let i = 0; i < rabbitCount; i++) {
+        const dist = (i - rabPhase + rabbitCount) % rabbitCount;
+        const hot = dist < 2.2 || dist > rabbitCount - 2.2;
+        if (hot === rabbitMobile.lit[i]) continue;
+        rabbitMobile.lit[i] = hot;
+        changed = true;
+        rabbitColor.setHex(hot ? 0xffffff : 0xff9e38);
+        for (let b = 0; b < 5; b++) rabbitMobile.bulbs.setColorAt(i * 5 + b, rabbitColor);
+        rabbitColor.setHex(hot ? 0xfff8dc : 0xff9628).multiplyScalar(hot ? 0.66 : 0.32);
+        for (let b = 0; b < 3; b++) {
+          rabbitMobile.haloColors.setXYZ(i * 3 + b, rabbitColor.r, rabbitColor.g, rabbitColor.b);
+        }
+      }
+      if (changed) {
+        rabbitMobile.bulbs.instanceColor.needsUpdate = true;
+        rabbitMobile.haloColors.needsUpdate = true;
+      }
+    }
     for (const rl of rabbitLights) {
-      const dist = Math.abs(((rl.idx - rabPhase + 20) % 20));
-      const hot = dist < 2.2 || dist > 17.8;
+      const dist = (rl.idx - rabPhase + rabbitCount) % rabbitCount;
+      const hot = dist < 2.2 || dist > rabbitCount - 2.2;
       rl.mat.color.setHex(hot ? 0xffffff : 0xff9e38);
       rl.haloMat.color.setHex(hot ? 0xfff8dc : 0xff9628);
       rl.haloMat.opacity = hot ? 0.66 : 0.32;
@@ -1573,7 +1728,10 @@ export function buildAirportWorld(scene, track, maxAniso = 8, isMobile = false) 
     colliders,
     gimmicks,
     updateWorld,
-    readyPromise: Promise.all([readyPromise, cargoEquipmentReady, fixturesReady, coast.ready]),
+    readyPromise: Promise.all([readyPromise, cargoEquipmentReady, fixturesReady, coast.ready]).then(() => {
+      dracoLoader.dispose();
+      loadedModels.clear();
+    }),
     loadLighting: coast.loadLighting,
     pavement: { apron: apronMesh, runway: runwayMesh, verges },
   };

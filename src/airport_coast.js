@@ -38,7 +38,68 @@ const positionShader = [
   '}',
 ].join('\n');
 
-export function buildAirportCoast(scene) {
+function resizeHdr(photo, maxWidth) {
+  const { data, width, height } = photo.image;
+  const stride = Math.max(1, Math.ceil(width / maxWidth));
+  if (stride === 1) return photo;
+  const targetW = Math.floor(width / stride);
+  const targetH = Math.floor(height / stride);
+  const pixels = new Uint16Array(targetW * targetH * 4);
+  const { fromHalfFloat, toHalfFloat } = THREE.DataUtils;
+  for (let y = 0; y < targetH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const offset = (y * targetW + x) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        let sum = 0;
+        for (let dy = 0; dy < stride; dy++) {
+          for (let dx = 0; dx < stride; dx++) {
+            const index = ((y * stride + dy) * width + x * stride + dx) * 4 + channel;
+            sum += fromHalfFloat(data[index]);
+          }
+        }
+        pixels[offset + channel] = toHalfFloat(sum / (stride * stride));
+      }
+      pixels[offset + 3] = 0x3c00; // Half-float 1.0.
+    }
+  }
+  return makeHdrTexture(pixels, targetW, targetH, photo);
+}
+
+function makeHdrTexture(pixels, width, height, photo) {
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, photo.type);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.flipY = photo.flipY;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeReflectionSource(photo, isMobile) {
+  const source = isMobile ? resizeHdr(photo, 512) : photo;
+  const { data, width, height } = source.image;
+  const pixels = source === photo ? data.slice() : data;
+  const read = isMobile ? THREE.DataUtils.fromHalfFloat : value => value;
+  const write = isMobile ? THREE.DataUtils.toHalfFloat : value => value;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const red = read(pixels[i]);
+    const green = read(pixels[i + 1]);
+    const blue = read(pixels[i + 2]);
+    const peak = Math.max(red, green, blue);
+    if (peak <= 1.0) continue;
+    // Preserve the photograph and roll off only the specular source peaks.
+    const highlight = peak - 1;
+    const shoulder = (1 + highlight / (1 + highlight / 1.85)) / peak;
+    pixels[i] = write(red * shoulder);
+    pixels[i + 1] = write(green * shoulder);
+    pixels[i + 2] = write(blue * shoulder);
+  }
+  return source === photo ? makeHdrTexture(pixels, width, height, photo) : source;
+}
+
+export function buildAirportCoast(scene, isMobile = false) {
+  let sourcePromise;
+  let environmentTarget;
   const uniforms = {
     uTime: { value: 0 },
     uSky: { value: null },
@@ -46,7 +107,7 @@ export function buildAirportCoast(scene) {
     uSun: { value: AIRPORT_SUN_DIRECTION },
     uSkyRotation: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationY(-SKY_ROTATION)) },
   };
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(7300, 64, 32), new THREE.ShaderMaterial({
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(7300, isMobile ? 32 : 64, isMobile ? 16 : 32), new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
@@ -56,11 +117,13 @@ export function buildAirportCoast(scene) {
       skySampling,
       'void main() {',
       '  vec3 ray = normalize(vWorld - cameraPosition);',
-      '  vec3 primary = daylight(ray);',
-      // Slowly advect a second cloud layer sampled from the photograph.
-      '  vec3 moving = daylight(normalize(ray + vec3(sin(uTime * 0.009), 0.0, -0.7) * 0.045));',
-      '  float lift = smoothstep(0.08, 0.30, ray.y) * (1.0 - smoothstep(0.55, 0.93, ray.y));',
-      '  vec3 col = mix(primary, moving, 0.09 * lift);',
+      '  vec3 col = daylight(ray);',
+      ...(!isMobile ? [
+        // Slowly advect a second cloud layer sampled from the photograph.
+        '  vec3 moving = daylight(normalize(ray + vec3(sin(uTime * 0.009), 0.0, -0.7) * 0.045));',
+        '  float lift = smoothstep(0.08, 0.30, ray.y) * (1.0 - smoothstep(0.55, 0.93, ray.y));',
+        '  col = mix(col, moving, 0.09 * lift);',
+      ] : []),
       '  gl_FragColor = vec4(col, 1.0);',
       '  #include <tonemapping_fragment>',
       '  #include <colorspace_fragment>',
@@ -85,8 +148,11 @@ export function buildAirportCoast(scene) {
       '  vec2 metres = vWorld.xz;',
       '  float a = dot(metres, vec2(0.086, 0.054)) + uTime * 0.54;',
       '  float b = dot(metres, vec2(-0.185, 0.123)) + uTime * 1.13;',
-      '  float c = dot(metres, vec2(0.48, -0.22)) + uTime * 1.67;',
-      '  vec2 slope = vec2(0.044, 0.025) * cos(a) + vec2(-0.027, 0.019) * cos(b) + vec2(0.014, -0.008) * cos(c);',
+      '  vec2 slope = vec2(0.044, 0.025) * cos(a) + vec2(-0.027, 0.019) * cos(b);',
+      ...(!isMobile ? [
+        '  float c = dot(metres, vec2(0.48, -0.22)) + uTime * 1.67;',
+        '  slope += vec2(0.014, -0.008) * cos(c);',
+      ] : []),
       '  vec3 n = normalize(vec3(slope.x, 1.0, slope.y));',
       '  vec3 bounce = reflect(-viewDir, n);',
       '  float fresnel = 0.021 + 0.979 * pow(1.0 - max(dot(n, viewDir), 0.0), 5.0);',
@@ -114,37 +180,39 @@ export function buildAirportCoast(scene) {
     ready,
     update(time) { uniforms.uTime.value = time; },
     async loadLighting(renderer) {
+      if (!sourcePromise) {
+        sourcePromise = new RGBELoader().setDataType(isMobile ? THREE.HalfFloatType : THREE.FloatType)
+          .loadAsync('./assets/environments/kloppenheim_06_puresky_2k.hdr')
+          .then(original => {
+            const photo = isMobile ? resizeHdr(original, 1024) : original;
+            if (photo !== original) original.dispose();
+            photo.wrapS = THREE.RepeatWrapping;
+            uniforms.uSky.value = photo;
+            uniforms.uHasPhoto.value = true;
+            return photo;
+          }).catch(error => {
+            sourcePromise = undefined;
+            console.warn('Using the built-in airport lighting.', error);
+            return null;
+          });
+      }
+      const photo = await sourcePromise;
+      if (!photo || renderer.getContext().isContextLost()) return false;
+      const reflection = makeReflectionSource(photo, isMobile);
+      const generator = new THREE.PMREMGenerator(renderer);
       try {
-        const photo = await new RGBELoader().setDataType(THREE.FloatType)
-          .loadAsync('./assets/environments/kloppenheim_06_puresky_2k.hdr');
-        photo.wrapS = THREE.RepeatWrapping;
-        uniforms.uSky.value = photo;
-        uniforms.uHasPhoto.value = true;
-        const { data, width, height } = photo.image;
-        const pixels = data.slice();
-        for (let i = 0; i < pixels.length; i += 4) {
-          const peak = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
-          if (peak <= 1.0) continue;
-          // Keep the sky photo intact and roll off only specular source peaks.
-          const highlight = peak - 1;
-          const shoulder = (1 + highlight / (1 + highlight / 1.85)) / peak;
-          pixels[i] *= shoulder;
-          pixels[i + 1] *= shoulder;
-          pixels[i + 2] *= shoulder;
-        }
-        const reflection = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.FloatType);
-        reflection.mapping = THREE.EquirectangularReflectionMapping;
-        reflection.colorSpace = THREE.LinearSRGBColorSpace;
-        reflection.flipY = photo.flipY;
-        reflection.minFilter = reflection.magFilter = THREE.LinearFilter;
-        reflection.needsUpdate = true;
-        const generator = new THREE.PMREMGenerator(renderer);
-        scene.environment = generator.fromEquirectangular(reflection).texture;
+        const previousTarget = environmentTarget;
+        environmentTarget = generator.fromEquirectangular(reflection);
+        scene.environment = environmentTarget.texture;
         scene.environmentRotation.y = SKY_ROTATION;
-        generator.dispose();
-        reflection.dispose();
+        previousTarget?.dispose();
+        return true;
       } catch (error) {
         console.warn('Using the built-in airport lighting.', error);
+        return false;
+      } finally {
+        generator.dispose();
+        reflection.dispose();
       }
     },
   };
