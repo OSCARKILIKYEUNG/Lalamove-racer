@@ -83,6 +83,7 @@ import { AIRPORT_WORLD_SCALE } from './vehicle_dimensions.js';
 import { applyAirportPavement } from './airport_surface.js';
 import { createToyAudioEngine } from './audio.js';
 import { createGameJuiceParticles, spawnTracksideToySpectators } from './gameplay.js';
+import { createGameViewport } from './game_viewport.js';
 
 // Active Track Selection: 'airport' (Sunset Micro-Airport Touge), 'delivery' (4-Zone Drift GP) or 'apartment' (5-Room Home)
 // v21: Airport is the ONLY circuit (?track= query is ignored).
@@ -212,6 +213,10 @@ let graphicsLost = false;
 let graphicsLossCount = 0;
 let gameReady = false;
 let resizePending = false;
+const gameViewport = createGameViewport(IS_MOBILE, (orientationChanged) => {
+  resizePending = true;
+  if (gameReady && orientationChanged) clearAllTouchInputs();
+});
 function showGraphicsStatus(message) {
   graphicsStatus.textContent = message;
   graphicsRecovery.hidden = false;
@@ -257,10 +262,10 @@ function resizeCompactBuffer(width, height) {
     renderer.setDrawingBufferSize(width, height, pixelRatio);
   }
 }
-if (USE_COMPACT_GRAPHICS) resizeCompactBuffer(window.innerWidth, window.innerHeight);
+if (USE_COMPACT_GRAPHICS) resizeCompactBuffer(gameViewport.width, gameViewport.height);
 else {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(gameViewport.width, gameViewport.height, false);
 }
 renderer.toneMapping = IS_AIRPORT ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = IS_AIRPORT
@@ -282,7 +287,7 @@ scene.fog = new THREE.FogExp2(
 );
 scene.environmentIntensity = IS_AIRPORT ? airportLight.envInt : (IS_OUTDOOR ? 0.84 : 0.92);
 
-const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.18, IS_AIRPORT ? 13200 : (IS_OUTDOOR ? 720 : 220));
+const camera = new THREE.PerspectiveCamera(46, gameViewport.width / gameViewport.height, 0.18, IS_AIRPORT ? 13200 : (IS_OUTDOOR ? 720 : 220));
 // Preserve the original course coordinates for driving, camera and timing.
 // A shared scene transform expresses the rendered layout in metres.
 scene.scale.setScalar(worldScale);
@@ -330,19 +335,19 @@ scene.add(fillLight);
 
 // Phones and Performance mode render directly to avoid post-processing buffers.
 let composer = null;
-let cinemaPass = { uniforms: { uChromatic: { value: 0.0004 }, uVignette: { value: IS_OUTDOOR ? 0.14 : 0.20 }, uBokehStrength: { value: IS_OUTDOOR ? 0.0 : 1.05 }, uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) } } };
+let cinemaPass = { uniforms: { uChromatic: { value: 0.0004 }, uVignette: { value: IS_OUTDOOR ? 0.14 : 0.20 }, uBokehStrength: { value: IS_OUTDOOR ? 0.0 : 1.05 }, uResolution: { value: new THREE.Vector2(gameViewport.width, gameViewport.height) } } };
 if (!USE_COMPACT_GRAPHICS) {
-  const rtWidth = Math.max(1, Math.floor(window.innerWidth * renderer.getPixelRatio()));
-  const rtHeight = Math.max(1, Math.floor(window.innerHeight * renderer.getPixelRatio()));
+  const rtWidth = Math.max(1, Math.floor(gameViewport.width * renderer.getPixelRatio()));
+  const rtHeight = Math.max(1, Math.floor(gameViewport.height * renderer.getPixelRatio()));
   const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
     type: THREE.HalfFloatType,
     samples: renderer.capabilities.isWebGL2 ? 2 : 0,
   });
   composer = new EffectComposer(renderer, renderTarget);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(gameViewport.width, gameViewport.height);
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    new THREE.Vector2(gameViewport.width, gameViewport.height),
     IS_AIRPORT ? 0.075 : (IS_OUTDOOR ? 0.14 : 0.20),
     IS_AIRPORT ? 0.52 : 0.38,
     IS_AIRPORT ? 1.6 : (IS_OUTDOOR ? 1.55 : 1.60)
@@ -351,7 +356,7 @@ if (!USE_COMPACT_GRAPHICS) {
   cinemaPass = new ShaderPass(MacroCinemaShader);
   cinemaPass.uniforms.uBokehStrength.value = IS_OUTDOOR ? 0.0 : 1.05;
   cinemaPass.uniforms.uVignette.value = IS_OUTDOOR ? 0.14 : 0.20;
-  cinemaPass.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
+  cinemaPass.uniforms.uResolution.value.set(gameViewport.width, gameViewport.height);
   composer.addPass(cinemaPass);
   composer.addPass(new OutputPass());
 }
@@ -885,7 +890,7 @@ function isTypingTarget(e) {
 window.addEventListener('keydown', (e) => {
   if (graphicsLost || isTypingTarget(e)) return;
   const startKey = e.code === 'Enter' || e.code === 'Space';
-  if (racePhase === 'title' && startKey && e.target?.closest?.('button, a[href]')) return;
+  if (startKey && e.target?.closest?.('button, a[href]')) return;
   const preventCodes = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
   if (preventCodes.includes(e.code)) e.preventDefault();
   keys.add(e.code);
@@ -1988,12 +1993,11 @@ function updateHUD(dt, speed, proj) {
   drawMiniMap();
 }
 
-window.addEventListener('resize', () => { resizePending = true; });
 function resizeGame() {
-  const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+  const { width: w, height: h } = gameViewport;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   if (USE_COMPACT_GRAPHICS) resizeCompactBuffer(w, h);
-  else renderer.setSize(w, h);
+  else renderer.setSize(w, h, false);
   composer?.setSize(w, h);
   cinemaPass.uniforms.uResolution.value.set(w, h);
   resizePending = false;
