@@ -29,3 +29,13 @@
 消防局按照片重新建模。[香港消防處年報照片](https://www.hkfsd.gov.hk/images/review_11/tc_eng/4_operations.pdf#page=18)
 
 A350-1000、控制塔、登機橋、加油車、消防車、LD3 行李拖架及 Lalamove 標誌圖源自原遊戲素材。新版保留這些來源檔，並把按場景尺度調整的檔案匯出到 models 資料夾。Lalamove 和車廠標記沿用各自品牌。
+
+## 微縮寵物美容店素材
+
+| 場景素材 | 來源及改編 |
+| --- | --- |
+| 櫥窗、貨櫃、浴盆、美容枱、接待枱及商品 | Blender 原創模型。店內功能及空間參考 [Paw 寵物洗護店](https://studiomateriality.com/branding/paw-2/) 和 [Bark Royale 實景](https://streamlinearchitects.com/projects/bark-royale.html)。擺設密度、木工細節與照明參考 [Warner Bros. Studio Tour 的 Diagon Alley 搭景](https://www.wbstudiotour.co.uk/the-experience/explore-the-tour/sets/diagon-alley/)。 |
+| 橡木地板及木櫃 PBR | [Poly Haven Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks) 及 [Wood Table 001](https://polyhaven.com/a/wood_table_001)，CC0。 |
+| 成年犬、幼犬和貓 | 沿用用戶提供的 dog.zip、dog-puppy.zip 及 bicolor-cat.zip 內的模型與貼圖。為美容枱上的狗製作轉頭和搖尾動作，幼犬與貓沿用原有骨架製作抱持、轉頭、眨眼和擺尾。 |
+| 送遞員及護理員 | 人體、髮型、服裝基礎網格來自 [CharacterCreator](https://github.com/kblood/CharacterCreator/tree/master/output)（[輸出素材 CC0](https://github.com/kblood/CharacterCreator/blob/master/LICENSE-NOTES.md)）。制服、圍裙、梳毛刷及動作在 Blender 製作。制服標誌沿用專案內的 Lalamove 車貼。 |
+| 模型路及 HiAce | 採用原版 HiAce 模型與機場實物瀝青貼圖。店內佈局與道路均為原創，車身相對店內家具採用 1:32 比例。 |

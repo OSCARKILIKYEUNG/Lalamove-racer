@@ -16,7 +16,8 @@ async function loadSurfaceMaps(asset, maxAniso, compact) {
 
 function addDetail(mesh, maps, surface) {
   const material = mesh.material;
-  const isDeck = surface === 'race deck';
+  const isCountryRoad = surface === 'country road';
+  const isDeck = surface === 'race deck' || isCountryRoad;
   const isConcrete = surface === 'apron';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.pavementColour = { value: maps.colour };
@@ -44,7 +45,7 @@ function addDetail(mesh, maps, surface) {
           : 'float paved = 1.0;',
         'float wear = texture2D(pavementColour, pavementMetres / 23.0).r;',
         'float surfaceMask = paved * (1.0 - paint);',
-        isDeck
+        isDeck && !isCountryRoad
           ? 'float seal = (1.0 - smoothstep(0.0010, 0.0050, abs(vMapUv.x - 0.70 + sin(pavementMetres.y * 0.39) * 0.005))) * smoothstep(0.10, 0.21, wear);'
           : 'float seal = 0.0;',
         isConcrete ? [
@@ -61,7 +62,12 @@ function addDetail(mesh, maps, surface) {
           'float warmStone = clamp(grain, 0.030, 0.17);',
           'vec3 asphalt = mix(vec3(0.046, 0.049, 0.053), vec3(warmStone), 0.57);',
           'asphalt *= 0.81 + wear * 1.1 - seal * 0.23;',
-          isDeck ? [
+          isCountryRoad ? [
+            'vec3 cleanRoad = vec3(0.034, 0.039, 0.041) + vec3(clamp(grain, 0.04, 0.31) * 0.27);',
+            'float wheelWear = 0.9 + 0.1 * cos(vMapUv.x * 33.0) + (wear - 0.12) * 0.36;',
+            'diffuseColor.rgb = mix(diffuseColor.rgb, cleanRoad * wheelWear, surfaceMask * 0.91);',
+            'diffuseColor.rgb *= mix(0.85 + 0.48 * grain, 1.0, paved);',
+          ].join('\n') : isDeck ? [
             'float stripeInk = (1.0 - smoothstep(0.009, 0.015, abs(vMapUv.x - 0.50)))',
             '    * (1.0 - smoothstep(0.012, 0.022, max(diffuseColor.r, diffuseColor.b)));',
             'float courseInk = max(1.0 - smoothstep(0.004, 0.011, min(fract(vMapUv.y), 1.0 - fract(vMapUv.y))), stripeInk);',
@@ -82,7 +88,7 @@ function addDetail(mesh, maps, surface) {
         'vec3 north = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);',
         'vec3 up = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);',
         'float amount = surfaceMask * smoothstep(0.2, 0.87, dot(up, nonPerturbedNormal));',
-        isDeck
+        isDeck && !isCountryRoad
           ? 'float joint = smoothstep(0.003, 0.012, min(fract(vMapUv.y), 1.0 - fract(vMapUv.y)));'
           : 'float joint = 1.0;',
         'normal = normalize(mix(normal, nonPerturbedNormal, amount * joint * 0.78)',
@@ -101,6 +107,12 @@ function addScannedMaterial(material, maps, repeats, strength) {
   material.normalScale.set(strength, strength);
   material.metalness = 0;
   material.needsUpdate = true;
+}
+
+export async function applyScannedRoadSurface(track, maxAniso, compact) {
+  const asphalt = await loadSurfaceMaps('asphalt_track', maxAniso, compact);
+  addDetail(track.road, asphalt, 'country road');
+  return 'photographic';
 }
 
 export async function applyAirportPavement(track, { apron, runway, verges }, maxAniso, {

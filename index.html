@@ -527,6 +527,8 @@
     .is-short-landscape .title-footer { flex-flow: row wrap; justify-content: center; gap: 8px 16px; }
     .is-short-landscape #challenge-banner { flex-basis: 100%; }
     #btn-title-orientation { min-height: 42px; background: rgba(20,24,30,0.82); }
+    #course-label { margin: 8px 0 0; color: #f2e6d9; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; }
+    body.is-pet-shop :is(#btn-board, #btn-res-board, .name-row, #submit-status) { display: none; }
   </style>
 
   </head>
@@ -547,6 +549,7 @@
   <div id="title-overlay">
     <div class="title-hero">
       <h1 class="title-main"><span class="t-white">LALAMOVE:</span> <span class="t-orange">DELIVER FASTER</span></h1>
+      <p id="course-label" hidden></p>
     </div>
 
     <div class="title-footer">

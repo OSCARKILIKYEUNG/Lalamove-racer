@@ -642,7 +642,7 @@ export function sampleTrack(customConfig = null) {
 
 export const AIRPORT_FINISH_LINE_LENGTH = 2.8;
 
-export function buildAirportDeckExtensions(samples) {
+export function buildAirportDeckExtensions(samples, { approachLength = 34, runoffLength = 28 } = {}) {
   const spacing = samples[1].s - samples[0].s;
   const extend = (sample, length, before) => {
     const count = Math.ceil(length / spacing);
@@ -657,8 +657,8 @@ export function buildAirportDeckExtensions(samples) {
     });
   };
   return {
-    approach: extend(samples[0], 34, true),
-    runoff: extend(samples.at(-1), 28, false),
+    approach: extend(samples[0], approachLength, true),
+    runoff: extend(samples.at(-1), runoffLength, false),
   };
 }
 
@@ -802,18 +802,41 @@ export function buildAirportDeckCollision(samples, railFrames) {
   return { getRailContact, getDeckHeight };
 }
 
+function createGroundedRoadMaterial(aniso, roadColour) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#a5aaa6';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = roadColour || '#737b7e';
+  ctx.fillRect(29, 0, 198, 128);
+  ctx.fillStyle = '#d2d4cf';
+  ctx.fillRect(36, 0, 3, 128);
+  ctx.fillRect(217, 0, 3, 128);
+  ctx.fillStyle = '#e8e1ca';
+  ctx.fillRect(126, 40, 4, 47);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = aniso;
+  return new THREE.MeshStandardMaterial({ map, roughness: 0.96 });
+}
+
 export function buildHotWheelsTrack(scene, maxAniso = 8, customConfig = null) {
   const { curve, samples, totalLength, N, OPEN, idxAt } = sampleTrack(customConfig);
   // =========================================================================
   // 1. EXTRUDE 3D HOT WHEELS ORANGE PLASTIC TRACK DECK + DYNAMIC WIDTH RAILS
   // =========================================================================
   const isAirportTarmac = customConfig?.style === 'airport_tarmac';
+  const isGroundedTarmac = customConfig?.style === 'grounded_tarmac';
+  const hasTarmacDeck = isAirportTarmac || isGroundedTarmac;
   const finishLineLength = AIRPORT_FINISH_LINE_LENGTH;
   const P = 12;
-  const railFrames = isAirportTarmac ? buildAirportRailFrames(samples) : null;
+  const railFrames = hasTarmacDeck ? buildAirportRailFrames(samples) : null;
   const deckCollision = railFrames ? buildAirportDeckCollision(samples, railFrames) : null;
-  const { approach, runoff } = isAirportTarmac && OPEN
-    ? buildAirportDeckExtensions(samples) : { approach: [], runoff: [] };
+  const { approach, runoff } = hasTarmacDeck && OPEN
+    ? buildAirportDeckExtensions(samples, customConfig?.deckExtensions) : { approach: [], runoff: [] };
   const startApproachLength = approach.length ? -approach[0].s : 0;
   const finishRunoffLength = runoff.length ? runoff.at(-1).s - totalLength : 0;
   const deckRows = [...approach, ...samples, ...(OPEN ? runoff : [samples[0]])];
@@ -874,7 +897,9 @@ export function buildHotWheelsTrack(scene, maxAniso = 8, customConfig = null) {
   trackGeo.computeVertexNormals();
 
   let trackMat;
-  if (isAirportTarmac) {
+  if (isGroundedTarmac) {
+    trackMat = createGroundedRoadMaterial(maxAniso, customConfig?.roadColour);
+  } else if (isAirportTarmac) {
     const roadPbr = createAirportTarmacRoadTextures(maxAniso);
     trackMat = new THREE.MeshStandardMaterial({
       map: roadPbr.map,
@@ -902,7 +927,7 @@ export function buildHotWheelsTrack(scene, maxAniso = 8, customConfig = null) {
     });
   }
   const trackMesh = new THREE.Mesh(trackGeo, trackMat);
-  trackMesh.name = 'Airport race deck';
+  trackMesh.name = isGroundedTarmac ? 'Grounded race deck' : 'Airport race deck';
   trackMesh.castShadow = true;
   trackMesh.receiveShadow = true;
   scene.add(trackMesh);
@@ -930,7 +955,7 @@ export function buildHotWheelsTrack(scene, maxAniso = 8, customConfig = null) {
   const shGeo = new THREE.BufferGeometry();
   shGeo.setAttribute('position', new THREE.BufferAttribute(shPos, 3));
   shGeo.setIndex(shIdx);
-  scene.add(new THREE.Mesh(shGeo, shadowMat));
+  if (!isGroundedTarmac) scene.add(new THREE.Mesh(shGeo, shadowMat));
 
   // --- PLUSH CARPET SLOWDOWN APRON STRIPS ON CORNER EDGES (Punishes running wide or cutting apex!) ---
   const carpCan = document.createElement('canvas'); carpCan.width = 128; carpCan.height = 128;
@@ -1055,7 +1080,7 @@ export function buildHotWheelsTrack(scene, maxAniso = 8, customConfig = null) {
     feet.receiveShadow = true;
     bearings.receiveShadow = true;
     scene.add(colInst, capInst, feet, bearings);
-  } else {
+  } else if (!isGroundedTarmac) {
     const riserMat = new THREE.MeshPhysicalMaterial({
       color: '#d8e8f2', roughness: 0.12, transparent: true, opacity: 0.55, clearcoat: 1.0,
     });

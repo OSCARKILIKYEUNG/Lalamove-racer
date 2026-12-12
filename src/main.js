@@ -76,25 +76,30 @@ if (graphicsSettings) {
 import { buildHotWheelsTrack, TRACK_HALF_W } from './track.js';
 import { buildDeliveryTrack, DELIVERY_MINIMAP_ROOMS } from './track_delivery.js';
 import { buildAirportTrack, AKAGI_MINIMAP_ROOMS, AKAGI_CHECKPOINT_U, AKAGI_TABLE } from './track_akagi_airport.js';
+import { buildPetShopTrack, PET_SHOP_SCALE, SHOP_MINIMAP_BOUNDS, SHOP_MINIMAP_ZONES } from './track_pet_shop.js';
+import { buildPetShopWorld } from './world_pet_shop.js';
 import { buildFiveRoomApartment } from './world.js';
 import { buildDeliveryWorld, DELIVERY_ROOM_PROFILES } from './world_delivery.js';
 import { buildAirportWorld, AIRPORT_ROOM_PROFILES } from './world_akagi_airport.js';
 import { AIRPORT_WORLD_SCALE } from './vehicle_dimensions.js';
-import { applyAirportPavement } from './airport_surface.js';
+import { applyAirportPavement, applyScannedRoadSurface } from './airport_surface.js';
 import { createToyAudioEngine } from './audio.js';
 import { createGameJuiceParticles, spawnTracksideToySpectators } from './gameplay.js';
 import { createGameViewport } from './game_viewport.js';
 
-// Active Track Selection: 'airport' (Sunset Micro-Airport Touge), 'delivery' (4-Zone Drift GP) or 'apartment' (5-Room Home)
-// v21: Airport is the ONLY circuit (?track= query is ignored).
-const TRACK_ID = 'airport';
+const launchParams = new URLSearchParams(location.search);
+const TRACK_ID = launchParams.get('track') === 'pet-shop' ? 'pet-shop' : 'airport';
 const IS_DELIVERY = TRACK_ID === 'delivery';
 const IS_AIRPORT = TRACK_ID === 'airport';
-const courseId = IS_AIRPORT ? 'sunset-airport-full-size-checked-finish' : '';
+const IS_PET_SHOP = TRACK_ID === 'pet-shop';
+const IS_SPRINT = IS_AIRPORT || IS_PET_SHOP;
+const courseId = IS_PET_SHOP ? 'paw-and-polish-miniature'
+  : (IS_AIRPORT ? 'sunset-airport-full-size-checked-finish' : '');
 const bestKey = courseId || TRACK_ID;
-const worldScale = IS_AIRPORT ? AIRPORT_WORLD_SCALE : 1;
-const useOriginalPavement = new URLSearchParams(location.search).get('road') === 'original';
-const IS_OUTDOOR = IS_DELIVERY || IS_AIRPORT;
+const worldScale = IS_SPRINT ? AIRPORT_WORLD_SCALE : 1;
+const useOriginalPavement = launchParams.get('road') === 'original';
+const IS_OUTDOOR = IS_DELIVERY || (IS_SPRINT && !IS_PET_SHOP);
+if (IS_PET_SHOP) document.body.classList.add('is-pet-shop');
 
 // Sync Title Screen track selector pills & subtitles immediately
 {
@@ -109,8 +114,9 @@ const IS_OUTDOOR = IS_DELIVERY || IS_AIRPORT;
     : (IS_DELIVERY
       ? 'Airport Cargo · Pet Shop · Artisan Cake Shop · Furniture Moving Warehouse'
       : 'Living Room · Bedroom · Dining Room · Kitchen Cookbook Spiral · Bathroom Splash');
-  if (mmTitle) mmTitle.textContent = IS_AIRPORT ? 'Airport' : (IS_DELIVERY ? 'Delivery GP' : '5-Room Circuit');
-  if (IS_AIRPORT) document.getElementById('mm-scale').textContent = '1:1';
+  if (mmTitle) mmTitle.textContent = IS_PET_SHOP ? 'Grooming Salon'
+    : (IS_AIRPORT ? 'Airport' : (IS_DELIVERY ? 'Delivery GP' : '5-Room Circuit'));
+  if (IS_SPRINT) document.getElementById('mm-scale').textContent = IS_PET_SHOP ? `1:${PET_SHOP_SCALE}` : '1:1';
   document.querySelectorAll('.track-pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.track === TRACK_ID);
     btn.addEventListener('click', () => {
@@ -270,24 +276,24 @@ else {
 renderer.toneMapping = IS_AIRPORT ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = IS_AIRPORT
   ? (IS_MOBILE ? 0.99 : 0.96)
-  : (IS_OUTDOOR ? (IS_MOBILE ? 0.90 : 0.87) : (IS_MOBILE ? 0.96 : 0.90));
+  : (IS_PET_SHOP ? 0.97 : (IS_OUTDOOR ? (IS_MOBILE ? 0.90 : 0.87) : (IS_MOBILE ? 0.96 : 0.90)));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = IS_AIRPORT || USE_COMPACT_GRAPHICS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = IS_AIRPORT || IS_PET_SHOP || USE_COMPACT_GRAPHICS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = !USE_COMPACT_GRAPHICS;
 renderer.shadowMap.needsUpdate = true;
 
 const maxAniso = Math.min(IS_PERFORMANCE ? 4 : (IS_MOBILE ? 6 : 8), renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(IS_AIRPORT ? '#3c264a' : (IS_OUTDOOR ? '#2b82dc' : '#d2dae2'));
+scene.background = new THREE.Color(IS_PET_SHOP ? '#454037' : (IS_AIRPORT ? '#3c264a' : (IS_OUTDOOR ? '#2b82dc' : '#d2dae2')));
 scene.fog = new THREE.FogExp2(
-  IS_AIRPORT ? '#a3abb4' : (IS_OUTDOOR ? '#7ebcf2' : '#d6dde4'),
-  IS_AIRPORT ? 0.00019 : (IS_OUTDOOR ? 0.00085 : 0.0014)
+  IS_PET_SHOP ? '#594c3f' : (IS_AIRPORT ? '#a3abb4' : (IS_OUTDOOR ? '#7ebcf2' : '#d6dde4')),
+  IS_PET_SHOP ? 0.00087 : (IS_AIRPORT ? 0.00019 : (IS_OUTDOOR ? 0.00085 : 0.0014))
 );
 scene.environmentIntensity = IS_AIRPORT ? airportLight.envInt : (IS_OUTDOOR ? 0.84 : 0.92);
 
-const camera = new THREE.PerspectiveCamera(46, gameViewport.width / gameViewport.height, 0.18, IS_AIRPORT ? 13200 : (IS_OUTDOOR ? 720 : 220));
+const camera = new THREE.PerspectiveCamera(46, gameViewport.width / gameViewport.height, 0.18, IS_AIRPORT ? 13200 : (IS_OUTDOOR || IS_PET_SHOP ? 720 : 220));
 // Preserve the original course coordinates for driving, camera and timing.
 // A shared scene transform expresses the rendered layout in metres.
 scene.scale.setScalar(worldScale);
@@ -296,23 +302,23 @@ scene.add(camera);
 // Dramatic Golden-Hour Sunset (Airport) OR Golden-Afternoon Sunlight (Delivery GP) + Deep Cool-Sky Shadows!
 const sunOffset = IS_AIRPORT
   ? AIRPORT_SUN_DIRECTION.clone().multiplyScalar(135)
-  : (IS_OUTDOOR ? new THREE.Vector3(-48, 36, -32) : new THREE.Vector3(-30, 26, -24));
+  : (IS_PET_SHOP ? new THREE.Vector3(-32, 49, 38) : (IS_OUTDOOR ? new THREE.Vector3(-48, 36, -32) : new THREE.Vector3(-30, 26, -24)));
 const sunLight = new THREE.DirectionalLight(
   IS_AIRPORT ? airportLight.sunCol : (IS_OUTDOOR ? '#ffebc6' : '#fff8ee'),
   IS_AIRPORT ? airportLight.sunInt : (IS_OUTDOOR ? 2.68 : 2.05)
 );
 sunLight.position.copy(sunOffset);
 sunLight.castShadow = true;
-if (IS_AIRPORT) {
+if (IS_AIRPORT || IS_PET_SHOP) {
   sunLight.shadow.radius = IS_PERFORMANCE ? 1.7 : 2.8;
-  sunLight.shadow.intensity = 0.76;
+  sunLight.shadow.intensity = IS_PET_SHOP ? 0.67 : 0.76;
 }
 const shadowMapRes = IS_PERFORMANCE ? 512 : (IS_MOBILE ? 1024 : 2048);
 const shadowUpdateInterval = IS_PERFORMANCE ? 1 / 15 : 1 / 20;
 sunLight.shadow.mapSize.set(shadowMapRes, shadowMapRes);
 sunLight.shadow.camera.near = 4 * worldScale;
 sunLight.shadow.camera.far = (IS_AIRPORT ? 255 : (IS_OUTDOOR ? 148 : 96)) * worldScale;
-const shadowRange = IS_AIRPORT ? 52.0 : (IS_OUTDOOR ? 36.0 : 13.5);
+const shadowRange = IS_AIRPORT ? 52.0 : (IS_OUTDOOR || IS_PET_SHOP ? 36.0 : 13.5);
 sunLight.shadow.camera.left = -shadowRange * worldScale;
 sunLight.shadow.camera.right = shadowRange * worldScale;
 sunLight.shadow.camera.top = shadowRange * worldScale;
@@ -333,10 +339,10 @@ const fillLight = new THREE.DirectionalLight(IS_AIRPORT ? '#bfcee2' : (IS_OUTDOO
 fillLight.position.set(28, 16, 26);
 scene.add(fillLight);
 
-// Phones and Performance mode render directly to avoid post-processing buffers.
+// The salon uses direct MSAA on desktop. Its close, bright lamps exposed bloom buffer artifacts.
 let composer = null;
 let cinemaPass = { uniforms: { uChromatic: { value: 0.0004 }, uVignette: { value: IS_OUTDOOR ? 0.14 : 0.20 }, uBokehStrength: { value: IS_OUTDOOR ? 0.0 : 1.05 }, uResolution: { value: new THREE.Vector2(gameViewport.width, gameViewport.height) } } };
-if (!USE_COMPACT_GRAPHICS) {
+if (!USE_COMPACT_GRAPHICS && !IS_PET_SHOP) {
   const rtWidth = Math.max(1, Math.floor(gameViewport.width * renderer.getPixelRatio()));
   const rtHeight = Math.max(1, Math.floor(gameViewport.height * renderer.getPixelRatio()));
   const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
@@ -379,26 +385,36 @@ const ROOM_PROFILES = {
   bathroom: { sunCol: new THREE.Color('#e8faff'), sunInt: 1.95, hemiSky: new THREE.Color('#d2eef4'), hemiInt: 0.52, fogCol: new THREE.Color('#b6dce4'), envInt: 1.02 },
   ...DELIVERY_ROOM_PROFILES,
   ...AIRPORT_ROOM_PROFILES,
+  shop_display: { sunCol: new THREE.Color('#ffe4b8'), sunInt: 1.34, hemiSky: new THREE.Color('#e7e4da'), hemiInt: .52, fogCol: new THREE.Color('#594c3f'), envInt: .52 },
+  shop_supplies: { sunCol: new THREE.Color('#ffdbac'), sunInt: 1.18, hemiSky: new THREE.Color('#e2e4d8'), hemiInt: .57, fogCol: new THREE.Color('#53483e'), envInt: .53 },
+  shop_grooming: { sunCol: new THREE.Color('#fff1d6'), sunInt: 1.51, hemiSky: new THREE.Color('#d8eafa'), hemiInt: .59, fogCol: new THREE.Color('#465253'), envInt: .62 },
+  shop_checkout: { sunCol: new THREE.Color('#ffdaa6'), sunInt: 1.39, hemiSky: new THREE.Color('#e8dcce'), hemiInt: .55, fogCol: new THREE.Color('#5a483b'), envInt: .54 },
 };
 
 // =========================================================================
 // 2. BUILD ACTIVE CIRCUIT (Track 2 Delivery GP or Track 1 5-Room Apartment) & LOAD CAD HIACE
 // =========================================================================
-const track = IS_AIRPORT
+const track = IS_PET_SHOP ? buildPetShopTrack(scene, maxAniso) : IS_AIRPORT
   ? buildAirportTrack(scene, maxAniso)
   : (IS_DELIVERY ? buildDeliveryTrack(scene, maxAniso) : buildHotWheelsTrack(scene, maxAniso));
 const courseMetres = Math.round(track.totalLength * worldScale);
+const checkpoints = IS_PET_SHOP ? track.checkpoints : AKAGI_CHECKPOINT_U;
+if (IS_PET_SHOP) {
+  const label = document.getElementById('course-label');
+  label.textContent = `PAW & POLISH · GROOMING SALON · 1:${PET_SHOP_SCALE}`;
+  label.hidden = false;
+}
 if (IS_AIRPORT) {
   const subtitle = document.getElementById('title-sub');
   if (subtitle) subtitle.textContent = 'Departures Skybridge · Airside Pier · Cargo Apron · Runway 07R (' +
     courseMetres.toLocaleString() + ' m)';
 }
-const world = IS_AIRPORT
+const world = IS_PET_SHOP ? buildPetShopWorld(scene, track, USE_COMPACT_GRAPHICS) : IS_AIRPORT
   ? buildAirportWorld(scene, track, maxAniso, USE_COMPACT_GRAPHICS)
   : (IS_DELIVERY
     ? buildDeliveryWorld(scene, track, maxAniso, IS_MOBILE)
     : buildFiveRoomApartment(scene, maxAniso, track, IS_MOBILE));
-const gimmicks = IS_OUTDOOR
+const gimmicks = IS_OUTDOOR || IS_PET_SHOP
   ? world.gimmicks
   : buildHouseholdGimmicks(scene, track, maxAniso, IS_MOBILE);
 const audio = createToyAudioEngine();
@@ -452,11 +468,11 @@ canvas.addEventListener('webglcontextrestored', async () => {
 });
 
 const [van, spectators, , , pavement] = await Promise.all([
-  createLalamoveVan(maxAniso, { fullScale: IS_AIRPORT, unitsPerMetre: 1 / worldScale }),
-  IS_OUTDOOR ? Promise.resolve({ colliders: [], update() {} }) : spawnTracksideToySpectators(scene, track),
+  createLalamoveVan(maxAniso, { fullScale: IS_SPRINT, unitsPerMetre: 1 / worldScale }),
+  IS_OUTDOOR || IS_PET_SHOP ? Promise.resolve({ colliders: [], update() {} }) : spawnTracksideToySpectators(scene, track),
   world.readyPromise || Promise.resolve(),
   environmentReady,
-  IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso, {
+  IS_PET_SHOP ? applyScannedRoadSurface(track, maxAniso, USE_COMPACT_GRAPHICS) : IS_AIRPORT && !useOriginalPavement ? applyAirportPavement(track, world.pavement, maxAniso, {
     compactSurroundings: USE_COMPACT_GRAPHICS,
     compactRoad: IS_PERFORMANCE,
   }) : 'original',
@@ -519,7 +535,7 @@ if (IS_AIRPORT) {
 scene.add(van.root);
 
 // Challenge mode uses the same van geometry as the player.
-const ghostVan = createGhostVanMesh('GHOST', van.ghostTemplate, { fullScale: IS_AIRPORT, unitsPerMetre: 1 / worldScale });
+const ghostVan = createGhostVanMesh('GHOST', van.ghostTemplate, { fullScale: IS_SPRINT, unitsPerMetre: 1 / worldScale });
 scene.add(ghostVan.root);
 
 const startBtnEl = document.getElementById('btn-start');
@@ -618,7 +634,7 @@ const car = {
   prevProgress: 0,
   maxProgressThisLap: 0,
   lap: 1,
-  totalLaps: 4, // Airport sprint reuses these as the 4 sector splits
+  totalLaps: IS_SPRINT ? checkpoints.length + 1 : 4,
   raceTime: 0,
   bestLap: null,
   lapStartTime: 0,
@@ -679,7 +695,7 @@ const GHOST_INTERVAL = 0.2;
 let lastFinishedRecord = null;   // Most recent completed race (for submit & share)
 let submittedThisRace = false;
 
-function capAirportDeckEnds(idx) {
+function capSprintDeckEnds(idx) {
   const atStart = idx === 0;
   if (!atStart && idx !== track.N - 1) return;
   const { pos, tangent } = atStart ? startSample : finishSample;
@@ -702,7 +718,7 @@ function capAirportDeckEnds(idx) {
   }
 }
 
-function airportFinishCrossing(prevX, prevZ, prevFwdX, prevFwdZ, fwdX, fwdZ) {
+function sprintFinishCrossing(prevX, prevZ, prevFwdX, prevFwdZ, fwdX, fwdZ) {
   const { x: tx, z: tz } = finishForward;
   if (fwdX * tx + fwdZ * tz < 0.25 ||
       (car.x - prevX) * tx + (car.z - prevZ) * tz <= 0 ||
@@ -783,7 +799,7 @@ function startGame(opts = {}) {
   if (graphicsLost) return;
   audio.initAudio();
   if (racePhase === 'countdown' || racePhase === 'racing') return;
-  setChallengeTarget(opts.challenge);
+  setChallengeTarget(IS_PET_SHOP ? null : opts.challenge);
   ui.challengeBanner?.classList.remove('visible');
   ui.titleOverlay?.classList.add('hidden');
   ui.results?.classList.remove('visible');
@@ -810,6 +826,7 @@ function beginRacing() {
   audio.playNewOrderChime();
   showToast(challengeTarget
     ? `CHALLENGE vs ${challengeTarget.name}! Beat ${formatTime(challengeTarget.totalTime)}${IS_AIRPORT ? ' down the mountain' : ' over 4 laps'}!`
+    : IS_PET_SHOP ? 'PET PICK-UP · Follow the model road through the salon'
     : (IS_AIRPORT
       ? `GREEN FLAG! ${courseMetres} m airport sprint · 4 sectors`
       : 'GREEN FLAG! 4 laps — Carve hairpins with clean drifts!'), '#f16622');
@@ -820,7 +837,7 @@ function finishRace() {
   const totalTime = car.raceTime;
   const lapTimes = car.lapTimes.slice(0, car.totalLaps);
   const bestLap = lapTimes.length ? Math.min(...lapTimes) : null;
-  ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: IS_AIRPORT ? 1 : car.totalLaps });
+  ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: IS_SPRINT ? 1 : car.totalLaps });
   const ghostSampleCount = Math.min(ghostRecord.length, MAX_GHOST_SAMPLES);
 
   lastFinishedRecord = {
@@ -871,7 +888,7 @@ function returnToMenu() {
 
 function resetCarOnTrack() {
   if (racePhase !== 'racing') return;
-  const idx = IS_AIRPORT ? Math.min(car.trackIdx, track.N - 2) : car.trackIdx % track.N;
+  const idx = IS_SPRINT ? Math.min(car.trackIdx, track.N - 2) : car.trackIdx % track.N;
   const sp = track.samples[idx];
   car.trackIdx = idx;
   car.x = sp.pos.x; car.y = sp.pos.y; car.z = sp.pos.z;
@@ -1099,9 +1116,9 @@ function showResults() {
   if (!rec || !ui.results) return;
   if (ui.resTotal) ui.resTotal.textContent = formatTime(rec.totalTime);
   if (ui.resLaps) {
-    const splitLabel = IS_AIRPORT ? 'SECTOR' : 'LAP';
+    const splitLabel = IS_SPRINT ? 'SECTOR' : 'LAP';
     ui.resLaps.innerHTML = rec.lapTimes.map((t, i) => {
-      const best = !IS_AIRPORT && rec.bestLap !== null && Math.abs(t - rec.bestLap) < 1e-6;
+      const best = !IS_SPRINT && rec.bestLap !== null && Math.abs(t - rec.bestLap) < 1e-6;
       return `<div class="lap-row${best ? ' best' : ''}"><span>${splitLabel} ${i + 1}</span><span>${formatTime(t)}${best ? ' ★' : ''}</span></div>`;
     }).join('');
   }
@@ -1118,7 +1135,7 @@ function showResults() {
   } else {
     if (ui.resTitle) ui.resTitle.textContent = 'RACE COMPLETE!';
     if (ui.resVerdict) {
-      ui.resVerdict.textContent = IS_AIRPORT
+      ui.resVerdict.textContent = IS_PET_SHOP ? 'Delivery complete · Paw & Polish reception' : IS_AIRPORT
         ? 'Akagi sprint finished. Submit your time and let friends challenge you!'
         : '4 laps finished. Submit your time and let friends challenge you!';
       ui.resVerdict.className = '';
@@ -1127,7 +1144,7 @@ function showResults() {
   if (ui.resName) ui.resName.value = getSavedPlayerName();
   if (ui.resSubmit) { ui.resSubmit.disabled = false; ui.resSubmit.textContent = 'SUBMIT RECORD'; }
   if (ui.resShare) ui.resShare.style.display = 'none';
-  if (ui.resSubmitStatus) {
+  if (ui.resSubmitStatus && !IS_PET_SHOP) {
     const mode = getCloudMode(courseId);
     ui.resSubmitStatus.textContent = mode === 'local'
       ? 'Cloud leaderboard not connected yet — record is saved on this device only.'
@@ -1137,7 +1154,7 @@ function showResults() {
 }
 
 async function handleSubmit() {
-  if (!lastFinishedRecord || submittedThisRace) return;
+  if (IS_PET_SHOP || !lastFinishedRecord || submittedThisRace) return;
   const name = (ui.resName?.value || '').trim().slice(0, 18);
   if (!name) {
     if (ui.resSubmitStatus) ui.resSubmitStatus.textContent = 'Please enter your name first.';
@@ -1185,7 +1202,7 @@ async function handleShare() {
 }
 
 async function openBoard() {
-  if (!ui.board || !ui.boardList) return;
+  if (IS_PET_SHOP || !ui.board || !ui.boardList) return;
   ui.board.classList.add('visible');
   ui.boardList.innerHTML = '<li class="board-empty">Loading leaderboard...</li>';
   const loadingRow = ui.boardList.firstElementChild;
@@ -1250,7 +1267,7 @@ ui.resName?.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleSu
 
 // A shared link is an invitation. Only its own button starts a challenge.
 setChallengeTarget(null);
-const urlChallenge = parseChallengeFromUrl();
+const urlChallenge = IS_PET_SHOP ? null : parseChallengeFromUrl();
 if (urlChallenge?.courseId === courseId && ui.challengeInvite && ui.challengeAccept) {
   ui.challengeInvite.textContent = `${urlChallenge.name} challenged you to beat ${formatTime(urlChallenge.totalTime)}.`;
   ui.challengeBanner?.classList.add('visible');
@@ -1261,7 +1278,7 @@ if (urlChallenge?.courseId === courseId && ui.challengeInvite && ui.challengeAcc
 // 4. LIVE 5-ROOM MINI-MAP RENDERER (Matching Image 1 Floorplan!)
 // =========================================================================
 function drawMiniMapBackground(ctx, tx, ty) {
-  const rooms = IS_AIRPORT ? AKAGI_MINIMAP_ROOMS : (IS_DELIVERY ? DELIVERY_MINIMAP_ROOMS : [
+  const rooms = IS_PET_SHOP ? SHOP_MINIMAP_ZONES : IS_AIRPORT ? AKAGI_MINIMAP_ROOMS : (IS_DELIVERY ? DELIVERY_MINIMAP_ROOMS : [
     { x0: -72, z0: -46, x1: -24, z1: 2,  col: 'rgba(182, 132, 86, 0.34)' }, // Living
     { x0: -24, z0: -46, x1: 22,  z1: 2,  col: 'rgba(205, 185, 154, 0.34)' }, // Bedroom
     { x0: 22,  z0: -46, x1: 72,  z1: 2,  col: 'rgba(182, 132, 86, 0.34)' }, // Dining
@@ -1309,10 +1326,9 @@ let minimapBackground = null;
 function drawMiniMap() {
   if (!mmCtx || !ui.minimap) return;
   const W = ui.minimap.width, H = ui.minimap.height;
-  const minX = IS_AIRPORT ? AKAGI_TABLE.minX : (IS_DELIVERY ? -108 : -74);
-  const maxX = IS_AIRPORT ? AKAGI_TABLE.maxX : (IS_DELIVERY ? +108 : +74);
-  const minZ = IS_AIRPORT ? AKAGI_TABLE.minZ : (IS_DELIVERY ? -75 : -48);
-  const maxZ = IS_AIRPORT ? AKAGI_TABLE.maxZ : (IS_DELIVERY ? +75 : +48);
+  const { minX, maxX, minZ, maxZ } = IS_PET_SHOP ? SHOP_MINIMAP_BOUNDS : IS_AIRPORT ? AKAGI_TABLE : IS_DELIVERY
+    ? { minX: -108, maxX: 108, minZ: -75, maxZ: 75 }
+    : { minX: -74, maxX: 74, minZ: -48, maxZ: 48 };
   const tx = (wx) => 8 + ((wx - minX) / (maxX - minX)) * (W - 16);
   const ty = (wz) => 8 + ((wz - minZ) / (maxZ - minZ)) * (H - 16);
   mmCtx.clearRect(0, 0, W, H);
@@ -1369,7 +1385,7 @@ function stepSimulation(rawDt) {
   }
 
   const inp = racing ? readInput() : { throttle: 0, brake: 0, steer: 0, drift: false };
-  if (racePhase === 'finished') inp.brake = IS_AIRPORT ? 0.8 : 0.35;
+  if (racePhase === 'finished') inp.brake = IS_SPRINT ? 0.8 : 0.35;
   const prevX = car.x, prevZ = car.z;
   const fwdX = Math.sin(car.yaw), fwdZ = Math.cos(car.yaw);
   const leftX = Math.cos(car.yaw), leftZ = -Math.sin(car.yaw);
@@ -1480,7 +1496,7 @@ function stepSimulation(rawDt) {
     longAccel = Math.max(longAccel, gFx.boostAccel);
   }
   // Subtle authentic downhill touge gravity momentum on Airport downhill slopes!
-  if (IS_AIRPORT && racing && prevProj && prevProj.pitchSlope < -0.005) {
+  if (IS_SPRINT && racing && prevProj && prevProj.pitchSlope < -0.005) {
     longAccel += Math.min(2.2, -prevProj.pitchSlope * 14.0);
   }
 
@@ -1504,7 +1520,7 @@ function stepSimulation(rawDt) {
     vFwd = Math.max(maxSpeed, vFwd - 15.0 * dt);
   }
   vFwd = Math.max(-11.5, vFwd);
-  if (IS_AIRPORT && racePhase === 'finished') vFwd = Math.max(0, vFwd);
+  if (IS_SPRINT && racePhase === 'finished') vFwd = Math.max(0, vFwd);
 
   // --- WEIGHT TRANSFER: SEVERE FULL-THROTTLE HIGH-SPEED UNDERSTEER vs SHARP LIFT-OFF / TRAIL-BRAKING ---
   const targetWeight = inp.brake > 0.1
@@ -1691,28 +1707,27 @@ function stepSimulation(rawDt) {
     }
   }
 
-  if (IS_AIRPORT) capAirportDeckEnds(proj.idx);
+  if (IS_SPRINT) capSprintDeckEnds(proj.idx);
 
   // --- SECTOR CHECKPOINT, LAP COUNTER & FINISH (4-lap loop OR airport sprint) ---
   if (racing) {
     if (proj.progress > car.maxProgressThisLap && proj.progress - car.maxProgressThisLap < 0.25) {
       car.maxProgressThisLap = proj.progress;
     }
-    if (IS_AIRPORT) {
-      // SPRINT: sector splits at the three Akagi checkpoints.
+    if (IS_SPRINT) {
       const nextCp = car.lapTimes.length;
-      if (nextCp < AKAGI_CHECKPOINT_U.length && proj.progress >= AKAGI_CHECKPOINT_U[nextCp]
-          && car.maxProgressThisLap >= AKAGI_CHECKPOINT_U[nextCp] - 0.002) {
+      if (nextCp < checkpoints.length && proj.progress >= checkpoints[nextCp]
+          && car.maxProgressThisLap >= checkpoints[nextCp] - 0.002) {
         const split = car.raceTime - car.lapStartTime;
         car.lapTimes.push(split);
         car.lapStartTime = car.raceTime;
         car.lastSector = proj.zone.sector;
         audio.playNewOrderChime();
-        particles.burstConfetti(car.x, car.y + 0.8, car.z);
+        if (!IS_PET_SHOP) particles.burstConfetti(car.x, car.y + 0.8, car.z);
         showToast(`SECTOR ${nextCp + 1} · ${formatTime(split)}${nextCp === 2 ? ' — FINAL SECTOR!' : ''}`, '#18c474');
       }
-      if (car.lapTimes.length === AKAGI_CHECKPOINT_U.length && proj.idx >= track.N - 2) {
-        const fraction = airportFinishCrossing(prevX, prevZ, fwdX, fwdZ, nFwdX, nFwdZ);
+      if (car.lapTimes.length === checkpoints.length && proj.idx >= track.N - 2) {
+        const fraction = sprintFinishCrossing(prevX, prevZ, fwdX, fwdZ, nFwdX, nFwdZ);
         if (fraction !== null) {
           car.raceTime -= (1 - fraction) * dt;
           car.lapTimes.push(car.raceTime - car.lapStartTime);
@@ -1772,7 +1787,7 @@ function stepSimulation(rawDt) {
     }
     if (racePhase === 'racing' && ui.challengeDelta) {
       const pTotal = (car.lap - 1) + car.maxProgressThisLap;
-      const finishProgress = IS_AIRPORT ? 1 : car.totalLaps;
+      const finishProgress = IS_SPRINT ? 1 : car.totalLaps;
       const delta = computeChallengeDelta(gs, car.raceTime, pTotal, challengeTarget.totalTime, challengeTarget.ghostInterval, finishProgress);
       ui.challengeDelta.textContent = `${delta <= 0 ? '-' : '+'}${Math.abs(delta).toFixed(2)}s`;
       ui.challengeDelta.className = delta <= 0 ? 'ahead' : 'behind';
@@ -1817,7 +1832,7 @@ function stepSimulation(rawDt) {
   scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, prof.envInt, lf);
 
   const isBraking = isPlaying && ((inp.brake > 0 && vFwd > 0.5) || inp.drift);
-  van.setLightingState(IS_AIRPORT ? 0.0 : (proj.zone.room === 'bedroom' ? 0.35 : 0.15), isBraking);
+  van.setLightingState(IS_SPRINT ? 0.0 : (proj.zone.room === 'bedroom' ? 0.35 : 0.15), isBraking);
 
   // Update the light and its shadow together so the cached map remains aligned.
   if (!USE_COMPACT_GRAPHICS || simTime >= nextShadowUpdate) {
@@ -1898,6 +1913,16 @@ function updateCamera(dt, fwdX, fwdZ, speed) {
   }
   cinemaPass.uniforms.uBokehStrength.value = IS_OUTDOOR ? 0.0 : 0.65;
 
+  if (!isPlaying && IS_PET_SHOP) {
+    const sweep = Math.sin(simTime * .24) * 1.95;
+    camera.position.set(car.x - 10.2, car.y + 4.2 + sweep * .20, car.z + .24 + sweep);
+    lookAlongCourse(car.x + 4.30, car.y + 1.28, car.z - 1.55);
+    camera.fov = 49;
+    camera.updateProjectionMatrix();
+    camPosSmooth.copy(camera.position);
+    camLookSmooth.set(car.x + 4.3, car.y + 1.28, car.z - 1.55);
+    return;
+  }
   if (!isPlaying) {
     // Showcase low-angle 1:43 macro orbit right at the Checkered Start/Finish Line in Living Room!
     const ang = simTime * 0.22 + 0.68;
@@ -1936,7 +1961,7 @@ function updateCamera(dt, fwdX, fwdZ, speed) {
   }
   lookAlongCourse(camLookSmooth.x, camLookSmooth.y, camLookSmooth.z);
 
-  const targetFov = 48 + (speed / 34) * 9.5;
+  const targetFov = (IS_PET_SHOP ? 51 : 48) + (speed / 34) * 9.5;
   camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6.5));
   camera.updateProjectionMatrix();
 }
@@ -1966,7 +1991,8 @@ function updateHUD(dt, speed, proj) {
   if (ui.sectorTitle) ui.sectorTitle.textContent = proj.zone.sectorName;
   if (ui.centerTimer) ui.centerTimer.textContent = tStr;
   const sprintPercent = racePhase === 'finished' ? 100 : Math.min(99, Math.round(car.maxProgressThisLap * 100));
-  if (ui.lapLabel) ui.lapLabel.textContent = IS_AIRPORT
+  if (ui.lapLabel) ui.lapLabel.textContent = IS_PET_SHOP ? `SECTOR ${Math.min(4, car.lapTimes.length + 1)}/4 · ${sprintPercent}%`
+    : IS_AIRPORT
     ? `SECTOR ${car.lastSector}/4 · ${sprintPercent}%`
     : `LAP ${car.lap} / ${car.totalLaps}`;
   if (ui.rightTimer) ui.rightTimer.textContent = tStr;
@@ -2056,12 +2082,12 @@ window.__TOY_EXPRESS__ = {
   skipCountdown() { if (racePhase === 'countdown') beginRacing(); },
   forceFinishLaps(n = 4) {
     // QA helper: simulate n completed laps (or 4 sector splits on the sprint) so the finish flow can be tested quickly
-    if (IS_AIRPORT && racePhase === 'racing') {
-      for (let i = 0; i < 4; i++) {
+    if (IS_SPRINT && racePhase === 'racing') {
+      for (let i = 0; i < car.totalLaps; i++) {
         car.raceTime += 12 + i * 0.7;
         car.lapTimes.push(12 + i * 0.7);
         car.lapStartTime = car.raceTime;
-        ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: (i + 1) / 4 });
+        ghostRecord.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw, p: (i + 1) / car.totalLaps });
       }
       car.bestLap = car.raceTime;
       finishRace();
