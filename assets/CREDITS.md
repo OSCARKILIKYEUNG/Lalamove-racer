@@ -22,7 +22,7 @@
 | `airport-ref-guide-buggy.glb`、`airport-ref-catering-truck.glb`、`airport-ref-passenger-stairs.glb` | 用戶提供的 `ref/airport-car.zip`、`ref/airport-catering-truck.zip`、`ref/airport-stairs.zip`。壓縮檔未附授權資料。 | 匯入 Blender 並匯出為遊戲 GLB。引導車接到原巡邏路線，配餐車接到原地勤停放點，登機梯放於停機坪。 |
 | `airport-ref-apron-marker.glb` | 用戶提供的 `ref/airport-sign.zip`。壓縮檔未附授權資料。 | 保留雙面懸掛外殼，重做出發及抵達文字，安裝於 Terminal 1 上蓋下方。 |
 | `lalamove_kei_van.glb`、`open/tevy-kei-van.glb` | [Tevy Kei Van](https://tevy.dev/models/kei-van)，CC0 | Kei Van 試用素材。以 Tevy 車殼與四輪為基礎，重新配橙色車身及 Lalamove 車貼。原版 Meshopt 已解開，KTX2 貼圖已轉為內嵌 PNG。 |
-| `lalamove_ref_hiace.glb` | 用戶提供的 `ref/2005-toyota-hiace.zip` 中的 `source/Hiace.glb`。檔案未附作者和授權資料。 | 以提供的車身和車輪改編，接上轉向、車輪旋轉和煞車燈。車貼參照 [Lalamove 香港全車貼](https://www.lalamove.com/zh-hk/drivernews_fullwraping) 和 [款式對照](https://www.lalamove.com/zh-hk/2024sticker_update)。 |
+| `lalamove_ref_hiace.glb` | 用戶提供的 `ref/2005-toyota-hiace.zip` 中的 `source/Hiace.glb`。檔案未附作者和授權資料。 | 以提供的車身和車輪改編，接上轉向、車輪旋轉和煞車燈。車貼參照 [Lalamove 香港全車貼](https://www.lalamove.com/zh-hk/drivernews_fullwraping)。英文字標和蜂鳥取自 [Lalamove 官方傳媒素材庫](https://www.lalamove.com/zh-tw/newsroom/media-assets/logo)，兩側「送嘢拿拿聲」用 [Noto Sans HK](https://fonts.google.com/noto/specimen/Noto+Sans+HK) 重排。 |
 | `open/innerscene-panel-van-medium.glb` | [Innerscene Panel Van Medium](https://www.innerscene.com/tools/library/3d-parts/panel-van-medium-34ef7cf5)，CC0 | 備用 Van 素材，使用原始 GLB。 |
 | `textures/airport/billboards/` | [Lalamove 香港優惠碼](https://www.lalamove.com/zh-hk/lalamove-promo-code)、[Lalamove 香港獎賞計劃](https://www.lalamove.com/en-hk/lalamove-rewards) | 路側廣告用獲確認的 LALANEW 排版及官方白色 Rewards 標誌。 |
 
